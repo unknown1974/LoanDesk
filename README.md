@@ -55,7 +55,7 @@ These commands do not deploy. Keep `.env.catalyst.local` private; the build does
 
 | Role | How they get an account | What they can do |
 |---|---|---|
-| **Super admin** | Created by `npm run seed` | Everything, across all lenders. Creates lenders directly or approves lender requests. Can also lend (has own lender code). |
+| **Super admin** | Created by `npm run seed` | Lends using their own lender code, manages accounts, and can open each lender’s portfolio. |
 | **Lender** | Created by the super admin, **or** requests one at `/register/lender` and the super admin approves | Sees and manages only their own borrowers, loans, payments, reports and notifications. Approves their borrowers' login requests. |
 | **Borrower** | Requests a login at `/register/borrower` using their lender's **lender code**; the lender **or** the super admin approves | Read-only page: their loan amount, time running, rate, dues, interest by month, payment history and status. |
 
@@ -63,6 +63,14 @@ These commands do not deploy. Keep `.env.catalyst.local` private; the build does
 - On approval, a borrower login is linked to a borrower record: you pick one from a list, or leave it on "Auto" to match by phone number (or create a new record).
 - Accounts can be disabled and re-enabled under **Accounts**. Disabling logs the person out on their next request.
 - Lenders can never see each other's data: every query is filtered by the owning lender on the server.
+
+### Managing your own lending and other lenders
+
+1. Sign in as the admin. **My lending** shows the borrowers, outstanding principal, collections and due dates for your own loans.
+2. To manage someone else’s loans, choose their name under **Switch portfolio**, or open **Accounts** and select **Open dashboard** beside the lender. Borrowers, loans, payments, statements and reports use the lender shown above the page. Choose **My lending** to return to your own books.
+3. Borrowers requesting access should use the code of the person who lent them the money. Each lender receives their own due-date reminders. The admin’s notification bell and account settings always belong to the signed-in admin.
+
+Existing multi-user records stay with their saved lender. This change needs no database migration or additional admin login. A disabled lender’s login stays blocked while the admin can continue servicing their loans.
 
 ### Upgrading from the single-user version
 1. Replace the project files, then in `server` run `npm install` (no new packages) and `npm run seed` again.
@@ -73,14 +81,15 @@ These commands do not deploy. Keep `.env.catalyst.local` private; the build does
 
 - Amounts are integer **paise**; rates are **basis points per month** (2% = 200). No floating-point rupees stored.
 - Each loan is billed in monthly periods anchored to its start day (31 Jan → 28 Feb → 31 Mar).
-- Interest for a period is calculated on the **principal at the start of that period**, then frozen
+- Percentage interest for a period is calculated on the **principal at the start of that period**, then frozen
   (rate, method and principal are snapshotted on the period). Principal repaid mid-period lowers the *next* period.
 - Methods: `monthly` (principal × rate) or `daily` (principal × rate ÷ 30 × days in period).
 - Rate changes only affect periods created afterwards; the loan keeps a rate history.
 - Interest payments are applied to the oldest unpaid periods first; partial payments are supported.
 - Payments can't be edited or deleted. A wrong entry is fixed with **Reverse**, which adds a reversal record.
   A principal payment can't be reversed once a new interest period has started (it would rewrite interest already calculated).
-- For a loan that is already running, set the start date to when its current unpaid cycle began.
+- **Lending date** defaults to today in India. For late entries, use the actual day the money was lent. LoanDesk generates the elapsed billing periods and the current one. Record any payments already collected separately.
+- **Fixed monthly interest** is optional. Leave it blank and enter the monthly ROI to calculate interest by percentage. Enter a rupee amount to charge that exact amount each month while principal remains, even after partial repayments. Zero means interest-free. Switching to ROI on the loan page applies from the next period.
 
 ## Notifications
 

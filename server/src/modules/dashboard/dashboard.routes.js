@@ -27,37 +27,46 @@ router.get(
     await rollAllActiveLoans(today, scope);
     const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
 
-    const [activeLoans, allPayments, monthPayments, dueSoon, overdue] = await Promise.all([
-      Loan.find({ status: 'active', ...scope }).lean(),
-      Payment.find({ ...scope }).lean(),
-      Payment.find({ ...scope, paymentDate: { $gte: monthStart } }).lean(),
-      InterestPeriod.find({ ...scope, status: { $ne: 'paid' }, periodEnd: { $gte: today, $lte: addDays(today, 7) } }).sort({ periodEnd: 1 }).lean(),
-      InterestPeriod.find({ ...scope, status: { $ne: 'paid' }, periodEnd: { $lt: today } }).sort({ periodEnd: 1 }).lean(),
+    const [activeLoans, payments, periods] = await Promise.all([
+      Loan.find({ status: 'active', ...scope }).select('borrowerId outstandingPrincipalPaise')
+        .populate({ path: 'borrowerId', select: 'name', match: scope }).lean(),
+      Payment.find(scope).select('type reversedType amountPaise paymentDate').lean(),
+      InterestPeriod.find({ ...scope, status: { $ne: 'paid' } }).sort({ periodEnd: 1, _id: 1 }).lean(),
     ]);
 
-    const loanIds = [...new Set([...dueSoon, ...overdue].map((p) => String(p.loanId)))];
-    const loans = await Loan.find({ _id: { $in: loanIds } }).populate('borrowerId', 'name phone').lean();
-    const loanMap = new Map(loans.map((l) => [String(l._id), l]));
-    const shape = (p) => ({
-      periodId: p._id,
-      loanId: p.loanId,
-      borrower: loanMap.get(String(p.loanId))?.borrowerId?.name,
-      dueDate: p.periodEnd,
-      owingPaise: p.interestDuePaise - p.interestPaidPaise,
-      status: p.status,
-    });
+    const loanMap = new Map(activeLoans.map((loan) => [String(loan._id), loan]));
+    const weekEnd = addDays(today, 7);
+    const overdue = [];
+    const upcoming = [];
+    const later = [];
+    for (const p of periods) {
+      const loan = loanMap.get(String(p.loanId));
+      if (!loan) continue;
+      const row = {
+        periodId: p._id,
+        loanId: p.loanId,
+        borrower: loan.borrowerId?.name,
+        dueDate: p.periodEnd,
+        owingPaise: p.interestDuePaise - p.interestPaidPaise,
+        status: p.status,
+      };
+      if (p.periodEnd < today) overdue.push(row);
+      else if (p.periodEnd <= weekEnd) upcoming.push(row);
+      else later.push(row);
+    }
 
-    const all = netByType(allPayments);
-    const month = netByType(monthPayments);
+    const all = netByType(payments);
+    const month = netByType(payments.filter((p) => p.paymentDate >= monthStart && p.paymentDate <= today));
     res.json({
       outstandingPrincipalPaise: activeLoans.reduce((s, l) => s + l.outstandingPrincipalPaise, 0),
       activeLoans: activeLoans.length,
       interestCollectedAllTimePaise: all.interest,
       interestCollectedThisMonthPaise: month.interest,
       principalCollectedThisMonthPaise: month.principal,
-      overduePaise: overdue.reduce((s, p) => s + p.interestDuePaise - p.interestPaidPaise, 0),
-      upcoming: dueSoon.map(shape),
-      overdue: overdue.map(shape),
+      overduePaise: overdue.reduce((s, p) => s + p.owingPaise, 0),
+      upcoming,
+      later,
+      overdue,
     });
   })
 );

@@ -31,9 +31,9 @@ export const requireRole = (...roles) => (req, _res, next) =>
 
 export const staff = requireRole('superadmin', 'lender');
 
-// Which records this user may see: a lender sees only their own, the super admin sees all.
+// Managed portfolio routes set the owner after checking the signed-in administrator.
 export function scopeFilter(req) {
-  return req.user.role === 'superadmin' ? {} : { lenderId: new mongoose.Types.ObjectId(req.user.sub) };
+  return { lenderId: req.portfolioLender?._id ?? meId(req) };
 }
 
 export const meId = (req) => new mongoose.Types.ObjectId(req.user.sub);

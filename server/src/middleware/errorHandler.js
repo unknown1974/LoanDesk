@@ -5,6 +5,7 @@ export function notFound(_req, res) {
 }
 
 export function errorHandler(err, _req, res, _next) {
+  if (err instanceof mongoose.Error.VersionError) return res.status(409).json({ error: 'Loan changed. Refresh and review it again.' });
   if (err instanceof mongoose.Error.CastError) return res.status(400).json({ error: 'Invalid id' });
   if (err.code === 11000) return res.status(409).json({ error: 'Duplicate record' });
   const status = err.status || 500;

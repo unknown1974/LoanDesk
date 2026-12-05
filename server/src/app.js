@@ -6,15 +6,11 @@ import { env } from './config/env.js';
 import { requireAuth, staff } from './middleware/auth.js';
 import { notFound, errorHandler } from './middleware/errorHandler.js';
 import authRoutes from './modules/auth/auth.routes.js';
+import { managedLenderRoutes, portfolioRoutes } from './modules/lenders/portfolio.routes.js';
 import userRoutes from './modules/users/user.routes.js';
 import portalRoutes from './modules/portal/portal.routes.js';
-import borrowerRoutes from './modules/borrowers/borrower.routes.js';
-import loanRoutes from './modules/loans/loan.routes.js';
-import paymentRoutes from './modules/payments/payment.routes.js';
 import interestRoutes from './modules/interest/interest.routes.js';
 import notificationRoutes from './modules/notifications/notification.routes.js';
-import reportRoutes from './modules/reports/report.routes.js';
-import dashboardRoutes from './modules/dashboard/dashboard.routes.js';
 import { requireJobSecret } from './middleware/jobAuth.js';
 import { runDueNotifications } from './modules/notifications/notification.service.js';
 import { asyncHandler } from './utils/httpError.js';
@@ -67,13 +63,10 @@ app.use('/api/portal', portalRoutes); // borrowers only (checked inside)
 
 // Everything below is for the super admin and lenders only.
 app.use('/api/users', staff, userRoutes);
-app.use('/api/dashboard', staff, dashboardRoutes);
-app.use('/api/borrowers', staff, borrowerRoutes);
-app.use('/api/loans', staff, loanRoutes);
-app.use('/api/payments', staff, paymentRoutes);
 app.use('/api/interest', staff, interestRoutes);
 app.use('/api/notifications', staff, notificationRoutes);
-app.use('/api/reports', staff, reportRoutes);
+app.use('/api/lenders', managedLenderRoutes);
+app.use('/api', staff, portfolioRoutes);
 app.use('/api', notFound);
 
 app.use(notFound);

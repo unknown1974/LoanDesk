@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useMatch, useNavigate } from 'react-router-dom';
 import { api, getUser, setToken } from '../api.js';
+import { portfolioPath } from './PortfolioLayout.jsx';
 
 const links = [
-  ['/', 'Dashboard'],
-  ['/borrowers', 'Borrowers'],
-  ['/loans', 'Loans'],
-  ['/calculator', 'Calculator'],
-  ['/reports', 'Reports'],
+  ['/', 'Dashboard', true],
+  ['/borrowers', 'Borrowers', true],
+  ['/loans', 'Loans', true],
+  ['/calculator', 'Calculator', true],
+  ['/reports', 'Reports', true],
   ['/accounts', 'Accounts'],
   ['/settings', 'Settings'],
 ];
@@ -15,6 +16,7 @@ const links = [
 export default function Layout() {
   const nav = useNavigate();
   const user = getUser();
+  const managed = useMatch('/lenders/:lenderId/*');
   const [notes, setNotes] = useState({ items: [], unread: 0 });
   const [open, setOpen] = useState(false);
 
@@ -27,21 +29,21 @@ export default function Layout() {
 
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white">
+      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white print:hidden">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
           <div>
             <div className="text-lg font-bold text-brand-700">LoanDesk</div>
             <div className="hidden text-xs text-slate-500 sm:block">{user?.name || user?.email} · {user?.role === 'superadmin' ? 'Super admin' : 'Lender'}</div>
           </div>
           <div className="relative flex items-center gap-2">
-            <button className="btn-secondary relative" onClick={() => setOpen((o) => !o)} aria-label="Notifications">
+            <button className="btn-secondary relative" onClick={() => setOpen((o) => !o)} aria-label="My notifications">
               🔔{notes.unread > 0 && <span className="ml-1 rounded-full bg-red-600 px-1.5 text-xs text-white">{notes.unread}</span>}
             </button>
             <button className="btn-secondary" onClick={logout}>Log out</button>
             {open && (
               <div className="absolute right-0 top-12 w-80 max-w-[90vw] rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
                 <div className="flex items-center justify-between px-2 py-1 text-sm font-semibold">
-                  Notifications
+                  My notifications
                   <span className="space-x-3"><button className="text-xs font-normal text-brand-600" onClick={checkNow}>Check now</button><button className="text-xs font-normal text-brand-600" onClick={markAll}>Mark all read</button></span>
                 </div>
                 <div className="max-h-80 overflow-y-auto">
@@ -58,8 +60,8 @@ export default function Layout() {
           </div>
         </div>
         <nav className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-3 pb-2">
-          {links.map(([to, label]) => (
-            <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${isActive ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+          {links.map(([to, label, financial]) => (
+            <NavLink key={to} to={financial ? portfolioPath(managed?.params.lenderId, to) : to} end={to === '/'} className={({ isActive }) => `whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${isActive ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
               {label}
             </NavLink>
           ))}

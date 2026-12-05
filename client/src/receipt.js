@@ -1,12 +1,20 @@
-import { api } from './api.js';
 import { inr, fmtDate } from './format.js';
 
 const esc = (s = '') => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-export async function openReceipt(paymentId) {
-  const { receiptNo, payment, borrower, loan } = await api(`/payments/${paymentId}/receipt`);
+export async function openReceipt(paymentId, request) {
   const w = window.open('', '_blank');
   if (!w) return alert('Allow pop-ups to view the receipt.');
+  w.opener = null;
+  let receipt;
+  try {
+    receipt = await request(`/payments/${paymentId}/receipt`);
+  } catch (error) {
+    w.close();
+    throw error;
+  }
+  if (w.closed) return;
+  const { lenderName, receiptNo, payment, borrower, loan } = receipt;
   const label = payment.type === 'reversal' ? `Reversal of ${payment.reversedType} payment` : `${payment.type[0].toUpperCase()}${payment.type.slice(1)} payment`;
   w.document.write(`<!doctype html><title>${esc(receiptNo)}</title>
 <body style="font-family:system-ui,sans-serif;max-width:480px;margin:32px auto;padding:0 16px">
@@ -14,6 +22,7 @@ export async function openReceipt(paymentId) {
 <table style="width:100%;border-collapse:collapse;font-size:14px">
 <tr><td>Receipt no.</td><td align="right"><b>${esc(receiptNo)}</b></td></tr>
 <tr><td>Date</td><td align="right">${esc(fmtDate(payment.paymentDate))}</td></tr>
+<tr><td>Lender</td><td align="right">${esc(lenderName)}</td></tr>
 <tr><td>Received from</td><td align="right">${esc(borrower.name)}</td></tr>
 <tr><td>Type</td><td align="right">${esc(label)}</td></tr>
 <tr><td>Method</td><td align="right">${esc(payment.method || '—')}${payment.reference ? ' · ' + esc(payment.reference) : ''}</td></tr>

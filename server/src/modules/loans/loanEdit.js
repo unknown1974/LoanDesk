@@ -1,0 +1,145 @@
+import { InterestPeriod } from '../interest/interestPeriod.model.js';
+import { periodBounds } from '../interest/interest.engine.js';
+import { periodValues } from '../interest/interest.service.js';
+import { Loan } from './loan.model.js';
+import { Borrower } from '../borrowers/borrower.model.js';
+import { Payment } from '../payments/payment.model.js';
+import { Notification } from '../notifications/notification.model.js';
+import { AuditLog } from '../auditLog.js';
+import { scopeFilter } from '../../middleware/auth.js';
+import { todayIST } from '../../utils/dates.js';
+import { HttpError } from '../../utils/httpError.js';
+
+function editableFields(loan) {
+  return {
+    borrowerId: String(loan.borrowerId), startDate: loan.startDate, notes: loan.notes,
+    originalPrincipalPaise: loan.originalPrincipalPaise, monthlyRateBps: loan.monthlyRateBps,
+    fixedInterestPaise: loan.fixedInterestPaise, interestMethod: loan.interestMethod,
+  };
+}
+
+// Plan against the original snapshots. Payment allocations reference period IDs,
+// so a date correction moves those periods in place and preserves billed amounts.
+export function planEdit(loan, body, periods, firstPayment, today = todayIST()) {
+  const before = editableFields(loan);
+  const after = {
+    ...before, borrowerId: body.borrowerId ?? before.borrowerId,
+    originalPrincipalPaise: body.principalPaise ?? before.originalPrincipalPaise,
+    startDate: body.startDate ?? before.startDate, notes: body.notes ?? before.notes,
+  };
+  if (body.fixedInterestPaise != null) {
+    after.fixedInterestPaise = body.fixedInterestPaise;
+    after.monthlyRateBps = undefined;
+    after.interestMethod = 'monthly';
+  } else if (body.monthlyRateBps != null || body.interestMethod != null) {
+    after.monthlyRateBps = body.monthlyRateBps ?? before.monthlyRateBps;
+    if (after.monthlyRateBps == null) throw new HttpError(400, 'Enter a monthly ROI to switch from fixed interest');
+    after.fixedInterestPaise = undefined;
+    after.interestMethod = body.interestMethod ?? before.interestMethod;
+  }
+
+  const dateChanged = +before.startDate !== +after.startDate;
+  const principalChanged = before.originalPrincipalPaise !== after.originalPrincipalPaise;
+  const borrowerChanged = before.borrowerId !== after.borrowerId;
+  const termsChanged = before.fixedInterestPaise !== after.fixedInterestPaise ||
+    before.monthlyRateBps !== after.monthlyRateBps || before.interestMethod !== after.interestMethod;
+  const repaid = before.originalPrincipalPaise - loan.outstandingPrincipalPaise;
+  const paid = Boolean(firstPayment || repaid || periods.some((p) => p.interestPaidPaise > 0));
+  const history = loan.rateHistory ?? [];
+  const protectedPeriods = paid || history.length > 1;
+  const correctInterest = termsChanged && body.interestTiming === 'original';
+
+  if (loan.status === 'closed' && (dateChanged || principalChanged || borrowerChanged || termsChanged)) {
+    throw new HttpError(400, 'Only notes can be edited on a closed loan');
+  }
+  if (borrowerChanged && paid) throw new HttpError(400, 'The borrower must match the recorded payments');
+  if (protectedPeriods && correctInterest) throw new HttpError(400, 'Interest changes must start next period after a payment or rate change');
+  if (dateChanged && (firstPayment?.paymentDate < after.startDate || history[1]?.effectiveFrom < after.startDate)) {
+    throw new HttpError(400, 'The lending date must be on or before the first payment and interest change');
+  }
+  if (after.originalPrincipalPaise < repaid) throw new HttpError(400, 'Principal cannot be less than the amount already repaid');
+
+  const outstanding = after.originalPrincipalPaise - repaid;
+  const rebuild = !protectedPeriods && (dateChanged || principalChanged || correctInterest);
+  const billing = { ...loan, ...(correctInterest ? after : before), startDate: after.startDate };
+  const rows = rebuild ? [] : periods.map((p) => dateChanged ? { ...p, ...periodBounds(after.startDate, p.index) } : p);
+  if (dateChanged && rows.at(-1)?.periodStart > today) {
+    throw new HttpError(400, 'This date would remove a billed period. Choose an earlier date.');
+  }
+  if (loan.status === 'active' && outstanding > 0) {
+    while (!rows.length || rows.at(-1).periodEnd <= today) {
+      const index = rows.length;
+      rows.push({ ...periodValues(billing, index, outstanding), interestPaidPaise: 0 });
+    }
+  }
+  const unpaid = rows.filter((p) => p.status !== 'paid');
+  const preview = {
+    periodCount: rows.length, outstandingPrincipalPaise: outstanding,
+    unpaidInterestPaise: unpaid.reduce((sum, p) => sum + p.interestDuePaise - p.interestPaidPaise, 0),
+    nextDueDate: unpaid[0]?.periodEnd ?? null,
+    interestFrom: termsChanged ? (correctInterest ? after.startDate : rows.at(-1)?.periodEnd) : null,
+    status: outstanding === 0 && !unpaid.length ? 'closed' : 'active',
+  };
+  const rateHistory = history.map((entry) => ({ ...entry }));
+  if (dateChanged && rateHistory.length) rateHistory[0].effectiveFrom = after.startDate;
+  if (termsChanged) {
+    const entry = { fixedInterestPaise: after.fixedInterestPaise, rateBps: after.monthlyRateBps,
+      method: after.interestMethod, effectiveFrom: preview.interestFrom };
+    if (correctInterest) rateHistory.splice(0, rateHistory.length, entry);
+    else rateHistory.push(entry);
+  }
+  return { before, after, rows, preview, rateHistory, rebuild, dateChanged, borrowerChanged, termsChanged };
+}
+
+export async function editLoan(req, session, previewOnly = false) {
+  const owner = scopeFilter(req);
+  const loan = await Loan.findOne({ _id: req.params.id, ...owner });
+  if (!loan) throw new HttpError(404, 'Loan not found');
+  const body = req.body;
+  if (body.version != null && body.version !== (loan.__v ?? 0)) {
+    throw new HttpError(409, 'Loan changed. Refresh the page and review your changes again.');
+  }
+  if (body.borrowerId && body.borrowerId !== String(loan.borrowerId)) {
+    if (!await Borrower.exists({ _id: body.borrowerId, ...owner, status: 'active' })) throw new HttpError(404, 'Active borrower not found');
+  }
+  const filter = { ...owner, loanId: loan._id };
+  const periods = await InterestPeriod.find(filter).sort({ index: 1 }).lean();
+  const payment = await Payment.findOne(filter).sort({ paymentDate: 1 }).select('paymentDate').lean();
+  const plan = planEdit(loan.toObject(), body, periods, payment);
+  const { before, after, rows, preview, rebuild, dateChanged, borrowerChanged, termsChanged } = plan;
+  if (previewOnly) return preview;
+
+  const operations = [];
+  for (const row of rows) {
+    const existing = periods[row.index];
+    if (!existing) {
+      operations.push({ insertOne: { document: row } });
+    } else if (rebuild || dateChanged) {
+      const values = rebuild ? { ...row } : { periodStart: row.periodStart, periodEnd: row.periodEnd };
+      const update = { $set: values };
+      if (rebuild && row.method === 'fixed') {
+        delete values.rateBps;
+        update.$unset = { rateBps: 1 };
+      }
+      operations.push({ updateOne: { filter: { ...filter, _id: existing._id }, update } });
+    }
+  }
+  if (rows.length < periods.length) operations.push({ deleteMany: { filter: { ...filter, index: { $gte: rows.length } } } });
+  if ((operations.length || borrowerChanged) && !session) {
+    throw new HttpError(409, 'Schedule and borrower corrections require MongoDB Atlas or a replica set');
+  }
+  loan.set(after);
+  if (dateChanged || termsChanged) loan.rateHistory = plan.rateHistory;
+  loan.outstandingPrincipalPaise = preview.outstandingPrincipalPaise;
+  loan.nextDueDate = preview.nextDueDate;
+  loan.status = preview.status;
+  loan.markModified('notes');
+  await loan.save();
+  if (operations.length) await InterestPeriod.bulkWrite(operations, { session });
+  if (rebuild || dateChanged || borrowerChanged) {
+    await Notification.deleteMany({ userId: owner.lenderId, relatedLoanId: loan._id, periodId: { $exists: true } });
+  }
+  await AuditLog.create({ ...owner, actor: req.user.email, action: 'edit_loan', entity: 'loan', entityId: loan._id,
+    meta: { before, after, interestFrom: preview.interestFrom } });
+  return loan;
+}

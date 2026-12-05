@@ -39,6 +39,15 @@ router.get(
   })
 );
 
+// Only offer borrower records belonging to the lender named on a pending request.
+router.get('/borrower-options', asyncHandler(async (req, res) => {
+  const pending = { role: 'borrower', status: 'pending' };
+  if (req.user.role !== 'superadmin') pending.lenderId = meId(req);
+  const owners = await User.distinct('lenderId', pending);
+  const borrowers = await Borrower.find({ lenderId: { $in: owners } }).select('lenderId name phone').sort({ name: 1 }).lean();
+  res.json(borrowers);
+}));
+
 // Super admin creates a lender directly (already approved).
 router.post(
   '/lenders',

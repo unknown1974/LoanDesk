@@ -15,7 +15,7 @@ router.get('/', asyncHandler(async (req, res) => {
   ]);
   res.json({ items, unread });
 }));
-router.post('/check', asyncHandler(async (_req, res) => res.json(await runDueNotifications())));
+router.post('/check', asyncHandler(async (req, res) => res.json(await runDueNotifications(undefined, { lenderId: meId(req) }))));
 router.post('/read-all', asyncHandler(async (req, res) => {
   await Notification.updateMany({ userId: meId(req), readAt: null }, { readAt: new Date() });
   res.json({ ok: true });

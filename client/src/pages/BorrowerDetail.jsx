@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api } from '../api.js';
-import { inr, fmtDate, bpsToPct } from '../format.js';
+import { usePortfolio } from '../components/PortfolioLayout.jsx';
+import { inr, fmtDate, monthlyInterestLabel } from '../format.js';
 import { BorrowerForm } from './Borrowers.jsx';
 import { ErrorMsg, Loading, PageTitle, Stat, Table, Badge, useLoad } from '../components/ui.jsx';
 
 export default function BorrowerDetail() {
+  const { request, path } = usePortfolio();
   const { id } = useParams();
   const [editing, setEditing] = useState(false);
-  const { data, error, loading, reload } = useLoad(() => api(`/reports/statement/${id}`), [id]);
+  const { data, error, loading, reload } = useLoad(() => request(`/reports/statement/${id}`), [id]);
   if (loading && !data) return <Loading />;
   if (error) return <ErrorMsg>{error}</ErrorMsg>;
   const { borrower: b, loans, payments, totals } = data;
@@ -30,14 +31,14 @@ export default function BorrowerDetail() {
         <Stat label="Principal repaid" value={inr(totals.principalRepaidPaise)} />
       </div>
       <h2 className="mb-2 mt-6 font-semibold">Loans</h2>
-      <Table head={['Loan', 'Started', 'Original', 'Outstanding', 'Rate / month', 'Status']}>
+      <Table head={['Loan', 'Lending date', 'Original', 'Outstanding', 'Interest / month', 'Status']}>
         {loans.map((l) => (
           <tr key={l._id}>
-            <td className="td"><Link className="text-brand-600 hover:underline" to={`/loans/${l._id}`}>{loanLabel[l._id]}</Link></td>
+            <td className="td"><Link className="text-brand-600 hover:underline" to={path(`/loans/${l._id}`)}>{loanLabel[l._id]}</Link></td>
             <td className="td">{fmtDate(l.startDate)}</td>
             <td className="td">{inr(l.originalPrincipalPaise)}</td>
             <td className="td">{inr(l.outstandingPrincipalPaise)}</td>
-            <td className="td">{bpsToPct(l.monthlyRateBps)}</td>
+            <td className="td">{monthlyInterestLabel(l)}</td>
             <td className="td"><Badge status={l.status} /></td>
           </tr>
         ))}

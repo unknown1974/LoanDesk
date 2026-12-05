@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { portfolioHome } from '../components/PortfolioLayout.jsx';
 import { api, getUser } from '../api.js';
 import { fmtDate } from '../format.js';
 import { ErrorMsg, Field, Loading, PageTitle, Table, Badge, useLoad } from '../components/ui.jsx';
@@ -27,7 +29,7 @@ function CreateLender({ onDone }) {
 export default function Accounts() {
   const isSuper = getUser()?.role === 'superadmin';
   const users = useLoad(() => api('/users'));
-  const borrowers = useLoad(() => api('/borrowers'));
+  const borrowers = useLoad(() => api('/users/borrower-options'));
   const [choice, setChoice] = useState({});
   const [error, setError] = useState('');
 
@@ -46,7 +48,7 @@ export default function Accounts() {
   return (
     <div>
       <PageTitle>Accounts</PageTitle>
-      <ErrorMsg>{error || users.error}</ErrorMsg>
+      <ErrorMsg>{error || users.error || borrowers.error}</ErrorMsg>
       {isSuper && <CreateLender onDone={users.reload} />}
 
       <h2 className="mb-2 font-semibold">Pending requests</h2>
@@ -85,6 +87,9 @@ export default function Accounts() {
             {isSuper && <td className="td font-mono text-xs">{u.lenderCode || ''}</td>}
             <td className="td"><Badge status={u.status} /></td>
             <td className="td">
+              {isSuper && u.role === 'lender' && ['approved', 'disabled'].includes(u.status) && (
+                <Link className="mr-3 text-brand-600 hover:underline" to={portfolioHome(u.id)}>Open dashboard</Link>
+              )}
               {u.status === 'approved' && <button className="text-red-600 hover:underline" onClick={() => act(`/users/${u.id}/status`, { status: 'disabled' })}>Disable</button>}
               {u.status === 'disabled' && <button className="text-brand-600 hover:underline" onClick={() => act(`/users/${u.id}/status`, { status: 'approved' })}>Enable</button>}
               {u.status === 'rejected' && <button className="text-brand-600 hover:underline" onClick={() => act(`/users/${u.id}/approve`, {})}>Approve</button>}

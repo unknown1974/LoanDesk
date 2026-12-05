@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { inr, fmtDate, bpsToPct } from '../format.js';
+import { inr, fmtDate, monthlyInterestLabel } from '../format.js';
 import { ErrorMsg, Loading, Stat, Table, Badge, useLoad } from '../components/ui.jsx';
 
 function LoanCard({ loan }) {
@@ -11,7 +11,7 @@ function LoanCard({ loan }) {
       </div>
       <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
         <div><div className="text-xs text-slate-500">Principal outstanding</div><div className="font-semibold">{inr(loan.outstandingPrincipalPaise)}</div></div>
-        <div><div className="text-xs text-slate-500">Interest rate</div><div className="font-semibold">{bpsToPct(loan.monthlyRateBps)} per month</div></div>
+        <div><div className="text-xs text-slate-500">Interest per month</div><div className="font-semibold">{monthlyInterestLabel(loan)}</div></div>
         <div><div className="text-xs text-slate-500">Time so far</div><div className="font-semibold">{loan.monthsRunning} month{loan.monthsRunning === 1 ? '' : 's'}</div><div className="text-xs text-slate-500">since {fmtDate(loan.startDate)}</div></div>
         <div><div className="text-xs text-slate-500">Next interest due</div><div className="font-semibold">{fmtDate(loan.nextDueDate)}</div></div>
       </div>

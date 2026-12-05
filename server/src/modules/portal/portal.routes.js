@@ -4,7 +4,7 @@ import { Borrower } from '../borrowers/borrower.model.js';
 import { Loan } from '../loans/loan.model.js';
 import { InterestPeriod } from '../interest/interestPeriod.model.js';
 import { Payment } from '../payments/payment.model.js';
-import { rollLoan } from '../interest/interest.service.js';
+import { rollCurrentLoan } from '../interest/interest.service.js';
 import { requireRole } from '../../middleware/auth.js';
 import { asyncHandler, HttpError } from '../../utils/httpError.js';
 import { todayIST } from '../../utils/dates.js';
@@ -18,18 +18,19 @@ router.get(
   asyncHandler(async (req, res) => {
     if (!req.user.borrowerId) throw new HttpError(404, 'Your login is not linked to a loan record yet');
     const [borrower, lender] = await Promise.all([
-      Borrower.findById(req.user.borrowerId).select('name').lean(),
+      Borrower.findOne({ _id: req.user.borrowerId, lenderId: req.user.lenderId }).select('name').lean(),
       User.findById(req.user.lenderId).select('name phone').lean(),
     ]);
     const loans = await Loan.find({ borrowerId: req.user.borrowerId, lenderId: req.user.lenderId }).sort({ createdAt: -1 }).select('-notes');
     const today = todayIST();
 
     const out = [];
-    for (const loan of loans) {
-      await rollLoan(loan, today);
+    for (const record of loans) {
+      const loan = await rollCurrentLoan(record, today);
+      if (String(loan.borrowerId) !== String(req.user.borrowerId)) continue;
       const [periods, payments] = await Promise.all([
-        InterestPeriod.find({ loanId: loan._id }).sort({ index: -1 }).lean(),
-        Payment.find({ loanId: loan._id }).sort({ paymentDate: -1, createdAt: -1 }).lean(),
+        InterestPeriod.find({ loanId: loan._id, lenderId: req.user.lenderId }).sort({ index: -1 }).lean(),
+        Payment.find({ loanId: loan._id, lenderId: req.user.lenderId }).sort({ paymentDate: -1, createdAt: -1 }).lean(),
       ]);
       const reversed = new Set(payments.filter((p) => p.type === 'reversal').map((p) => String(p.reversalOf)));
       const unpaid = periods.filter((p) => p.status !== 'paid');
@@ -41,6 +42,7 @@ router.get(
         originalPrincipalPaise: loan.originalPrincipalPaise,
         outstandingPrincipalPaise: loan.outstandingPrincipalPaise,
         monthlyRateBps: loan.monthlyRateBps,
+        fixedInterestPaise: loan.fixedInterestPaise,
         interestMethod: loan.interestMethod,
         nextDueDate: loan.nextDueDate,
         unpaidInterestPaise: unpaid.reduce((s, p) => s + p.interestDuePaise - p.interestPaidPaise, 0),

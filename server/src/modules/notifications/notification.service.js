@@ -7,23 +7,24 @@ import { Notification } from './notification.model.js';
 import { addDays, todayIST, formatDateLong } from '../../utils/dates.js';
 import { formatINR } from '../../utils/money.js';
 
-let running = false;
+const running = new Set();
 
 // Creates in-app notifications for interest falling due in NOTIFY_DAYS_BEFORE days (default 3) and today.
 // Safe to run many times a day: the unique index stops duplicates.
-export async function runDueNotifications(today = todayIST()) {
-  if (running) return { skipped: true };
-  running = true;
+export async function runDueNotifications(today = todayIST(), scope = {}) {
+  const key = scope.lenderId?.toString() ?? 'scheduled';
+  if (running.has(key)) return { skipped: true };
+  running.add(key);
   let created = 0;
   try {
-    await rollAllActiveLoans(today);
+    await rollAllActiveLoans(today, scope);
     for (const offset of env.notifyDaysBefore) {
       const dueDate = addDays(today, offset);
-      const periods = await InterestPeriod.find({ periodEnd: dueDate, status: { $ne: 'paid' } });
+      const periods = await InterestPeriod.find({ ...scope, periodEnd: dueDate, status: { $ne: 'paid' } });
       for (const p of periods) {
-        const loan = await Loan.findById(p.loanId);
+        const loan = await Loan.findOne({ _id: p.loanId, lenderId: p.lenderId });
         if (!loan || loan.status !== 'active') continue;
-        const borrower = await Borrower.findById(loan.borrowerId);
+        const borrower = await Borrower.findOne({ _id: loan.borrowerId, lenderId: loan.lenderId });
         if (!borrower || borrower.status !== 'active') continue;
         const owing = p.interestDuePaise - p.interestPaidPaise;
         try {
@@ -44,6 +45,6 @@ export async function runDueNotifications(today = todayIST()) {
     }
     return { created };
   } finally {
-    running = false;
+    running.delete(key);
   }
 }

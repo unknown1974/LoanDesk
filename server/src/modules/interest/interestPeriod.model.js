@@ -10,8 +10,8 @@ const interestPeriodSchema = new mongoose.Schema(
     periodStart: { type: Date, required: true },
     periodEnd: { type: Date, required: true }, // also the due date
     openingPrincipalPaise: { type: Number, required: true },
-    rateBps: { type: Number, required: true },
-    method: { type: String, enum: ['monthly', 'daily'], required: true },
+    rateBps: { type: Number, required() { return this.method !== 'fixed'; } },
+    method: { type: String, enum: ['monthly', 'daily', 'fixed'], required: true },
     interestDuePaise: { type: Number, required: true },
     interestPaidPaise: { type: Number, default: 0 },
     status: { type: String, enum: ['open', 'partial', 'paid'], default: 'open', index: true },

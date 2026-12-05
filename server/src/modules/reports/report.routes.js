@@ -33,7 +33,7 @@ router.get(
 router.get(
   '/outstanding',
   asyncHandler(async (req, res) => {
-    const loans = await Loan.find({ status: 'active', ...scopeFilter(req) }).populate('borrowerId', 'name phone').lean();
+    const loans = await Loan.find({ status: 'active', ...scopeFilter(req) }).populate({ path: 'borrowerId', select: 'name phone', match: scopeFilter(req) }).lean();
     const sums = await InterestPeriod.aggregate([
       { $match: { status: { $ne: 'paid' }, ...scopeFilter(req) } },
       { $group: { _id: '$loanId', unpaid: { $sum: { $subtract: ['$interestDuePaise', '$interestPaidPaise'] } } } },
@@ -44,6 +44,7 @@ router.get(
       borrower: l.borrowerId?.name,
       principalPaise: l.outstandingPrincipalPaise,
       monthlyRateBps: l.monthlyRateBps,
+      fixedInterestPaise: l.fixedInterestPaise,
       unpaidInterestPaise: m.get(String(l._id)) || 0,
       nextDueDate: l.nextDueDate,
     }));
@@ -60,11 +61,11 @@ router.get(
   asyncHandler(async (req, res) => {
     const borrower = await Borrower.findOne({ _id: req.params.borrowerId, ...scopeFilter(req) }).lean();
     if (!borrower) throw new HttpError(404, 'Borrower not found');
-    const loans = await Loan.find({ borrowerId: borrower._id }).lean();
+    const loans = await Loan.find({ ...scopeFilter(req), borrowerId: borrower._id }).lean();
     const loanIds = loans.map((l) => l._id);
     const [payments, periods] = await Promise.all([
-      Payment.find({ loanId: { $in: loanIds } }).sort({ paymentDate: 1, createdAt: 1 }).lean(),
-      InterestPeriod.find({ loanId: { $in: loanIds } }).sort({ periodEnd: 1 }).lean(),
+      Payment.find({ ...scopeFilter(req), loanId: { $in: loanIds } }).sort({ paymentDate: 1, createdAt: 1 }).lean(),
+      InterestPeriod.find({ ...scopeFilter(req), loanId: { $in: loanIds } }).sort({ periodEnd: 1 }).lean(),
     ]);
     const net = { interest: 0, principal: 0 };
     for (const p of payments) {

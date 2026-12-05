@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { getToken, getUser } from './api.js';
+import PortfolioLayout from './components/PortfolioLayout.jsx';
 import Layout from './components/Layout.jsx';
 import PortalLayout from './components/PortalLayout.jsx';
 import Login from './pages/Login.jsx';
@@ -24,6 +25,18 @@ function Protected({ roles, children }) {
   return children;
 }
 
+const lendingPages = (
+  <>
+    <Route index element={<Dashboard />} />
+    <Route path="borrowers" element={<Borrowers />} />
+    <Route path="borrowers/:id" element={<BorrowerDetail />} />
+    <Route path="loans" element={<Loans />} />
+    <Route path="loans/:id" element={<LoanDetail />} />
+    <Route path="calculator" element={<Calculator />} />
+    <Route path="reports" element={<Reports />} />
+  </>
+);
+
 export default function App() {
   return (
     <Routes>
@@ -32,13 +45,8 @@ export default function App() {
       <Route path="/register/borrower" element={<Register kind="borrower" />} />
 
       <Route element={<Protected roles={['superadmin', 'lender']}><Layout /></Protected>}>
-        <Route index element={<Dashboard />} />
-        <Route path="borrowers" element={<Borrowers />} />
-        <Route path="borrowers/:id" element={<BorrowerDetail />} />
-        <Route path="loans" element={<Loans />} />
-        <Route path="loans/:id" element={<LoanDetail />} />
-        <Route path="calculator" element={<Calculator />} />
-        <Route path="reports" element={<Reports />} />
+        <Route element={<PortfolioLayout />}>{lendingPages}</Route>
+        <Route path="lenders/:lenderId" element={<Protected roles={['superadmin']}><PortfolioLayout /></Protected>}>{lendingPages}</Route>
         <Route path="accounts" element={<Accounts />} />
         <Route path="settings" element={<Settings />} />
       </Route>

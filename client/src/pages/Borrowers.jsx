@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../api.js';
+import { usePortfolio } from '../components/PortfolioLayout.jsx';
 import { inr } from '../format.js';
 import { ErrorMsg, Field, Loading, PageTitle, Table, Badge, useLoad } from '../components/ui.jsx';
 
 const empty = { name: '', phone: '', address: '', notes: '' };
 
 export function BorrowerForm({ initial = empty, onSaved, onCancel, id }) {
+  const { request } = usePortfolio();
   const [form, setForm] = useState({ ...empty, ...initial });
   const [error, setError] = useState('');
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
@@ -14,7 +15,7 @@ export function BorrowerForm({ initial = empty, onSaved, onCancel, id }) {
     e.preventDefault(); setError('');
     try {
       const { name, phone, address, notes, status } = form;
-      await api(id ? `/borrowers/${id}` : '/borrowers', { method: id ? 'PUT' : 'POST', body: { name, phone, address, notes, ...(id ? { status } : {}) } });
+      await request(id ? `/borrowers/${id}` : '/borrowers', { method: id ? 'PUT' : 'POST', body: { name, phone, address, notes, ...(id ? { status } : {}) } });
       onSaved();
     } catch (err) { setError(err.message); }
   };
@@ -39,9 +40,10 @@ export function BorrowerForm({ initial = empty, onSaved, onCancel, id }) {
 }
 
 export default function Borrowers() {
+  const { request, path } = usePortfolio();
   const [q, setQ] = useState('');
   const [adding, setAdding] = useState(false);
-  const { data, error, loading, reload } = useLoad(() => api(`/borrowers?q=${encodeURIComponent(q)}`), [q]);
+  const { data, error, loading, reload } = useLoad(() => request(`/borrowers?q=${encodeURIComponent(q)}`), [q]);
   return (
     <div>
       <PageTitle action={<button className="btn" onClick={() => setAdding(true)}>+ Add borrower</button>}>Borrowers</PageTitle>
@@ -52,7 +54,7 @@ export default function Borrowers() {
         <Table head={['Name', 'Phone', 'Active loans', 'Principal outstanding', 'Status']} empty={data?.length === 0 ? 'No borrowers found.' : null}>
           {data?.map((b) => (
             <tr key={b._id}>
-              <td className="td"><Link className="font-medium text-brand-600 hover:underline" to={`/borrowers/${b._id}`}>{b.name}</Link></td>
+              <td className="td"><Link className="font-medium text-brand-600 hover:underline" to={path(`/borrowers/${b._id}`)}>{b.name}</Link></td>
               <td className="td">{b.phone}</td>
               <td className="td">{b.activeLoans}</td>
               <td className="td">{inr(b.outstandingPaise)}</td>

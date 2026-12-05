@@ -1,67 +1,139 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { api, getUser } from '../api.js';
-import { inr, fmtDate, bpsToPct, toPaise, pctToBps, todayInputValue } from '../format.js';
+import { usePortfolio } from '../components/PortfolioLayout.jsx';
+import { inr, fmtDate, isoDate, monthlyInterestLabel, toPaise, pctToBps, todayInputValue } from '../format.js';
 import { ErrorMsg, Field, Loading, PageTitle, Table, Badge, useLoad } from '../components/ui.jsx';
 
-function NewLoanForm({ borrowers, onCancel }) {
+export function LoanForm({ borrowers, loan, hasPayments, onSaved, onCancel }) {
+  const { request, path } = usePortfolio();
   const nav = useNavigate();
-  const [form, setForm] = useState({ borrowerId: '', principal: '', ratePct: '', interestMethod: 'monthly', startDate: todayInputValue(), notes: '' });
+  const [form, setForm] = useState(() => ({
+    borrowerId: loan?.borrowerId ?? '',
+    principal: loan ? String(loan.originalPrincipalPaise / 100) : '',
+    ratePct: loan?.monthlyRateBps != null ? String(loan.monthlyRateBps / 100) : '',
+    fixedInterest: loan?.fixedInterestPaise != null ? String(loan.fixedInterestPaise / 100) : '',
+    interestMethod: loan?.interestMethod ?? 'monthly',
+    startDate: loan ? isoDate(loan.startDate) : null,
+    interestTiming: 'next',
+    notes: loan?.notes ?? '',
+  }));
+  const fixed = form.fixedInterest !== '';
+  const today = todayInputValue();
+  const closed = loan?.status === 'closed';
+  const hasHistory = hasPayments || loan?.rateHistory?.length > 1;
+  const [review, setReview] = useState(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const terms = fixed
+    ? { fixedInterestPaise: toPaise(form.fixedInterest) }
+    : { monthlyRateBps: pctToBps(form.ratePct), interestMethod: form.interestMethod };
+  const interestChanged = loan && (terms.fixedInterestPaise !== loan.fixedInterestPaise ||
+    terms.monthlyRateBps !== loan.monthlyRateBps || (!fixed && terms.interestMethod !== loan.interestMethod));
   const submit = async (e) => {
     e.preventDefault(); setError('');
+    if (busy) return;
+    setBusy(true);
+    const formElement = e.currentTarget;
     try {
-      const loan = await api('/loans', {
-        method: 'POST',
-        body: { borrowerId: form.borrowerId, principalPaise: toPaise(form.principal), monthlyRateBps: pctToBps(form.ratePct), interestMethod: form.interestMethod, startDate: form.startDate, notes: form.notes },
-      });
-      nav(`/loans/${loan._id}`);
+      const body = closed ? { notes: form.notes } : {
+        borrowerId: form.borrowerId, principalPaise: toPaise(form.principal),
+        startDate: form.startDate || undefined, notes: form.notes, ...terms,
+      };
+      if (loan) {
+        body.version = loan.__v ?? 0;
+        body.interestTiming = form.interestTiming;
+        const url = `/loans/${loan._id}`;
+        if (!review) {
+          setReview(await request(url + '/preview', { method: 'POST', body }));
+        } else {
+          await request(url, { method: 'PATCH', body });
+          if (formElement.isConnected) onSaved();
+        }
+      } else {
+        const created = await request('/loans', { method: 'POST', body });
+        if (formElement.isConnected) nav(path(`/loans/${created._id}`));
+      }
     } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
   };
   return (
-    <form onSubmit={submit} className="card mb-4 grid gap-3 sm:grid-cols-2">
-      <div className="sm:col-span-2"><ErrorMsg>{error}</ErrorMsg></div>
-      <Field label="Borrower">
-        <select className="input" required value={form.borrowerId} onChange={set('borrowerId')}>
+    <form onSubmit={submit} className="card mb-4 space-y-4">
+      <ErrorMsg>{error}</ErrorMsg>
+      {closed && <p className="text-sm text-slate-600">This loan is closed. You can edit its notes.</p>}
+      <fieldset disabled={busy || Boolean(review)} className="grid gap-3 sm:grid-cols-2">
+      {!closed && <>
+      <Field label="Borrower" hint={hasPayments ? 'Linked to recorded payments.' : undefined}>
+        <select className="input" required disabled={hasPayments} value={form.borrowerId} onChange={set('borrowerId')}>
           <option value="">Select…</option>
           {borrowers.map((b) => <option key={b._id} value={b._id}>{b.name} ({b.phone})</option>)}
         </select>
       </Field>
-      <Field label="Principal (₹)"><input className="input" required type="number" min="1" step="0.01" value={form.principal} onChange={set('principal')} /></Field>
-      <Field label="Interest rate (% per month)"><input className="input" required type="number" min="0" max="100" step="0.01" value={form.ratePct} onChange={set('ratePct')} /></Field>
-      <Field label="Calculation method" hint="Monthly: fixed amount each month. Daily: pro-rated by days in the period (30-day basis).">
-        <select className="input" value={form.interestMethod} onChange={set('interestMethod')}><option value="monthly">Monthly</option><option value="daily">Daily</option></select>
+      <Field label={loan ? 'Original principal (₹)' : 'Principal (₹)'}><input className="input" required type="number" min="0.01" step="0.01" value={form.principal} onChange={set('principal')} /></Field>
+      <Field label={loan ? 'Lending date' : 'Lending date (optional)'} hint={loan ? 'Monthly due dates follow this date.' : 'Defaults to today in India. Monthly due dates follow the day you lent the money.'}>
+        <input className="input" type="date" required={Boolean(loan)} max={today} value={form.startDate ?? today} onChange={set('startDate')} />
       </Field>
-      <Field label="Start date" hint="For a loan already running, use the date its current unpaid cycle began."><input className="input" required type="date" value={form.startDate} onChange={set('startDate')} /></Field>
-      <Field label="Notes"><input className="input" value={form.notes} onChange={set('notes')} /></Field>
-      <div className="flex gap-2 sm:col-span-2"><button className="btn">Create loan</button><button type="button" className="btn-secondary" onClick={onCancel}>Cancel</button></div>
+      <Field label="Fixed monthly interest (₹, optional)" hint="Leave blank to use ROI. An entered amount repeats each month, even after partial principal repayments.">
+        <input className="input" type="number" min="0" step="0.01" placeholder="Use monthly ROI" value={form.fixedInterest} onChange={set('fixedInterest')} />
+      </Field>
+      {!fixed && <>
+        <Field label="Monthly interest rate (ROI %)"><input className="input" required type="number" min="0" max="100" step="0.01" value={form.ratePct} onChange={set('ratePct')} /></Field>
+        <Field label="Calculation method" hint="Monthly uses the opening balance. Daily adjusts for the days in the period on a 30-day basis.">
+          <select className="input" value={form.interestMethod} onChange={set('interestMethod')}><option value="monthly">Monthly</option><option value="daily">Daily</option></select>
+        </Field>
+      </>}
+      {interestChanged && !hasHistory && <Field label="Apply interest change">
+        <select className="input" value={form.interestTiming} onChange={set('interestTiming')}>
+          <option value="next">From the next billing period</option>
+          <option value="original">Correct from the lending date</option>
+        </select>
+      </Field>}
+      {loan && <p className="text-sm text-slate-600 sm:col-span-2">{hasHistory
+        ? 'Existing billed amounts and payments are preserved. New interest terms start next period.'
+        : 'Correcting the date or principal recalculates the schedule from the lending date.'}</p>}
+      </>}
+      <div className="sm:col-span-2"><Field label="Notes"><textarea className="input" rows={2} maxLength={1000} value={form.notes} onChange={set('notes')} /></Field></div>
+      </fieldset>
+      {review && <section className="rounded-lg bg-brand-50 p-3 text-sm" aria-live="polite">
+        <h2 className="mb-2 font-semibold">After saving</h2>
+        <div>Outstanding principal · {inr(review.outstandingPrincipalPaise)}</div>
+        <div>Unpaid interest · {inr(review.unpaidInterestPaise)}</div>
+        <div>Next unpaid due date · {fmtDate(review.nextDueDate)}</div>
+        <div>Billing periods · {review.periodCount}</div>
+        {review.interestFrom && <div>New interest terms start · {fmtDate(review.interestFrom)}</div>}
+        {review.status !== loan.status && <div>Loan status · {review.status}</div>}
+      </section>}
+      <div className="flex flex-wrap gap-2">
+        <button disabled={busy} className="btn">{review ? 'Save changes' : loan ? 'Review changes' : 'Create loan'}</button>
+        {review && <button disabled={busy} type="button" className="btn-secondary" onClick={() => setReview(null)}>Back to editing</button>}
+        <button disabled={busy} type="button" className="btn-secondary" onClick={onCancel}>Cancel</button>
+      </div>
     </form>
   );
 }
 
 export default function Loans() {
+  const { request, path } = usePortfolio();
   const [status, setStatus] = useState('active');
   const [adding, setAdding] = useState(false);
-  const isSuper = getUser()?.role === 'superadmin';
-  const { data, error, loading } = useLoad(() => api(`/loans?status=${status}`), [status]);
-  const borrowers = useLoad(() => api('/borrowers?status=active'));
+  const { data, error, loading } = useLoad(() => request(`/loans?status=${status}`), [status]);
+  const borrowers = useLoad(() => request('/borrowers?status=active'));
   return (
     <div>
       <PageTitle action={<button className="btn" onClick={() => setAdding(true)}>+ New loan</button>}>Loans</PageTitle>
-      {adding && borrowers.data && <NewLoanForm borrowers={borrowers.data} onCancel={() => setAdding(false)} />}
+      {adding && borrowers.data && <LoanForm borrowers={borrowers.data} onCancel={() => setAdding(false)} />}
       <div className="mb-3 flex gap-2">
         {['active', 'closed'].map((s) => <button key={s} onClick={() => setStatus(s)} className={status === s ? 'btn' : 'btn-secondary'}>{s[0].toUpperCase() + s.slice(1)}</button>)}
       </div>
-      <ErrorMsg>{error}</ErrorMsg>
+      <ErrorMsg>{error || borrowers.error}</ErrorMsg>
       {loading && !data ? <Loading /> : (
-        <Table head={['Borrower', ...(isSuper ? ['Lender'] : []), 'Outstanding', 'Rate / month', 'Interest unpaid', 'Next due']} empty={data?.length === 0 ? 'No loans here yet.' : null}>
+        <Table head={['Borrower', 'Lending date', 'Outstanding', 'Interest / month', 'Interest unpaid', 'Next due']} empty={data?.length === 0 ? 'No loans here yet.' : null}>
           {data?.map((l) => (
             <tr key={l._id}>
-              <td className="td"><Link className="font-medium text-brand-600 hover:underline" to={`/loans/${l._id}`}>{l.borrowerId?.name}</Link></td>
-              {isSuper && <td className="td">{l.lenderId?.name}</td>}
+              <td className="td"><Link className="font-medium text-brand-600 hover:underline" to={path(`/loans/${l._id}`)}>{l.borrowerId?.name}</Link></td>
+              <td className="td">{fmtDate(l.startDate)}</td>
               <td className="td">{inr(l.outstandingPrincipalPaise)}</td>
-              <td className="td">{bpsToPct(l.monthlyRateBps)}</td>
+              <td className="td">{monthlyInterestLabel(l)}</td>
               <td className="td">{inr(l.unpaidInterestPaise)} {l.overdueInterestPaise > 0 && <Badge status="failed">overdue</Badge>}</td>
               <td className="td">{fmtDate(l.nextDueDate)}</td>
             </tr>

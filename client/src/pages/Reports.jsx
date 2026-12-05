@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../api.js';
-import { inr, fmtDate, bpsToPct } from '../format.js';
+import { usePortfolio } from '../components/PortfolioLayout.jsx';
+import { inr, fmtDate, monthlyInterestLabel } from '../format.js';
 import { ErrorMsg, Loading, PageTitle, Table, useLoad } from '../components/ui.jsx';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export default function Reports() {
+  const { request, path } = usePortfolio();
   const [year, setYear] = useState(new Date().getFullYear());
-  const col = useLoad(() => api(`/reports/collections?year=${year}`), [year]);
-  const out = useLoad(() => api('/reports/outstanding'));
+  const col = useLoad(() => request(`/reports/collections?year=${year}`), [year]);
+  const out = useLoad(() => request('/reports/outstanding'));
   return (
     <div className="space-y-6">
       <PageTitle>Reports</PageTitle>
@@ -30,12 +31,12 @@ export default function Reports() {
         <h2 className="mb-2 font-semibold">Outstanding balances</h2>
         <ErrorMsg>{out.error}</ErrorMsg>
         {out.loading && !out.data ? <Loading /> : out.data && (
-          <Table head={['Borrower', 'Principal', 'Rate / month', 'Unpaid interest', 'Next due']} empty={out.data.rows.length === 0 ? 'No active loans.' : null}>
+          <Table head={['Borrower', 'Principal', 'Interest / month', 'Unpaid interest', 'Next due']} empty={out.data.rows.length === 0 ? 'No active loans.' : null}>
             {out.data.rows.map((r) => (
               <tr key={r.loanId}>
-                <td className="td"><Link className="text-brand-600 hover:underline" to={`/loans/${r.loanId}`}>{r.borrower}</Link></td>
+                <td className="td"><Link className="text-brand-600 hover:underline" to={path(`/loans/${r.loanId}`)}>{r.borrower}</Link></td>
                 <td className="td">{inr(r.principalPaise)}</td>
-                <td className="td">{bpsToPct(r.monthlyRateBps)}</td>
+                <td className="td">{monthlyInterestLabel(r)}</td>
                 <td className="td">{inr(r.unpaidInterestPaise)}</td>
                 <td className="td">{fmtDate(r.nextDueDate)}</td>
               </tr>

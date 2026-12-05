@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { Borrower } from './borrower.model.js';
 import { Loan } from '../loans/loan.model.js';
 import { validate } from '../../middleware/validate.js';
-import { scopeFilter, meId } from '../../middleware/auth.js';
+import { scopeFilter } from '../../middleware/auth.js';
 import { phoneSchema as phone } from '../../utils/validators.js';
 import { asyncHandler, HttpError } from '../../utils/httpError.js';
 import { audit } from '../auditLog.js';
@@ -42,7 +42,7 @@ router.post(
   '/',
   validate(borrowerBody),
   asyncHandler(async (req, res) => {
-    const b = await Borrower.create({ ...req.body, lenderId: meId(req) });
+    const b = await Borrower.create({ ...req.body, ...scopeFilter(req) });
     await audit(req, 'create', 'borrower', b._id, { name: b.name });
     res.status(201).json(b);
   })
@@ -53,7 +53,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const borrower = await Borrower.findOne({ _id: req.params.id, ...scopeFilter(req) });
     if (!borrower) throw new HttpError(404, 'Borrower not found');
-    const loans = await Loan.find({ borrowerId: borrower._id }).sort({ createdAt: -1 });
+    const loans = await Loan.find({ ...scopeFilter(req), borrowerId: borrower._id }).sort({ createdAt: -1 });
     res.json({ borrower, loans });
   })
 );
