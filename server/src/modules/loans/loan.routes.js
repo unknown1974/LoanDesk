@@ -44,7 +44,8 @@ const editBody = z.strictObject({
   interestMethod: method.optional(),
   interestTiming: z.enum(['original', 'next']).optional(),
   version: z.number().int().nonnegative().optional(),
-}).refine((b) => Object.keys(b).some((key) => key !== 'version' && key !== 'interestTiming'), 'Choose a field to edit');
+  reviewedOn: z.iso.date().optional(),
+}).refine((b) => Object.keys(b).some((key) => !['version', 'interestTiming', 'reviewedOn'].includes(key)), 'Choose a field to edit');
 
 function writeResponse(work, status = 200) {
   return asyncHandler(async (req, res) => {

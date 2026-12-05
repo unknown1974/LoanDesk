@@ -36,9 +36,10 @@ export function LoanForm({ borrowers, loan, hasPayments, onSaved, onCancel }) {
     setBusy(true);
     const formElement = e.currentTarget;
     try {
-      const body = closed ? { notes: form.notes } : {
-        borrowerId: form.borrowerId, principalPaise: toPaise(form.principal),
-        startDate: form.startDate || undefined, notes: form.notes, ...terms,
+      const body = {
+        startDate: form.startDate || undefined,
+        notes: form.notes,
+        ...(!closed && { borrowerId: form.borrowerId, principalPaise: toPaise(form.principal), ...terms }),
       };
       if (loan) {
         body.version = loan.__v ?? 0;
@@ -47,7 +48,7 @@ export function LoanForm({ borrowers, loan, hasPayments, onSaved, onCancel }) {
         if (!review) {
           setReview(await request(url + '/preview', { method: 'POST', body }));
         } else {
-          await request(url, { method: 'PATCH', body });
+          await request(url, { method: 'PATCH', body: { ...body, reviewedOn: review.reviewedOn } });
           if (formElement.isConnected) onSaved();
         }
       } else {
@@ -60,39 +61,41 @@ export function LoanForm({ borrowers, loan, hasPayments, onSaved, onCancel }) {
   return (
     <form onSubmit={submit} className="card mb-4 space-y-4">
       <ErrorMsg>{error}</ErrorMsg>
-      {closed && <p className="text-sm text-slate-600">This loan is closed. You can edit its notes.</p>}
+      {closed && <p className="text-sm text-slate-600">This loan is closed. You can correct the lending date and notes.</p>}
       <fieldset disabled={busy || Boolean(review)} className="grid gap-3 sm:grid-cols-2">
-      {!closed && <>
-      <Field label="Borrower" hint={hasPayments ? 'Linked to recorded payments.' : undefined}>
-        <select className="input" required disabled={hasPayments} value={form.borrowerId} onChange={set('borrowerId')}>
-          <option value="">Select…</option>
-          {borrowers.map((b) => <option key={b._id} value={b._id}>{b.name} ({b.phone})</option>)}
-        </select>
-      </Field>
-      <Field label={loan ? 'Original principal (₹)' : 'Principal (₹)'}><input className="input" required type="number" min="0.01" step="0.01" value={form.principal} onChange={set('principal')} /></Field>
-      <Field label={loan ? 'Lending date' : 'Lending date (optional)'} hint={loan ? 'Monthly due dates follow this date.' : 'Defaults to today in India. Monthly due dates follow the day you lent the money.'}>
-        <input className="input" type="date" required={Boolean(loan)} max={today} value={form.startDate ?? today} onChange={set('startDate')} />
-      </Field>
-      <Field label="Fixed monthly interest (₹, optional)" hint="Leave blank to use ROI. An entered amount repeats each month, even after partial principal repayments.">
-        <input className="input" type="number" min="0" step="0.01" placeholder="Use monthly ROI" value={form.fixedInterest} onChange={set('fixedInterest')} />
-      </Field>
-      {!fixed && <>
-        <Field label="Monthly interest rate (ROI %)"><input className="input" required type="number" min="0" max="100" step="0.01" value={form.ratePct} onChange={set('ratePct')} /></Field>
-        <Field label="Calculation method" hint="Monthly uses the opening balance. Daily adjusts for the days in the period on a 30-day basis.">
-          <select className="input" value={form.interestMethod} onChange={set('interestMethod')}><option value="monthly">Monthly</option><option value="daily">Daily</option></select>
+        {!closed && <>
+          <Field label="Borrower" hint={hasPayments ? 'Linked to recorded payments.' : undefined}>
+            <select className="input" required disabled={hasPayments} value={form.borrowerId} onChange={set('borrowerId')}>
+              <option value="">Select…</option>
+              {borrowers.map((b) => <option key={b._id} value={b._id}>{b.name} ({b.phone})</option>)}
+            </select>
+          </Field>
+          <Field label={loan ? 'Original principal (₹)' : 'Principal (₹)'}><input className="input" required type="number" min="0.01" step="0.01" value={form.principal} onChange={set('principal')} /></Field>
+        </>}
+        <Field label={loan ? 'Lending date' : 'Lending date (optional)'} hint={loan ? 'Monthly due dates follow this date.' : 'Defaults to today in India. Monthly due dates follow the day you lent the money.'}>
+          <input className="input" type="date" required={Boolean(loan)} max={today} value={form.startDate ?? today} onChange={set('startDate')} />
         </Field>
-      </>}
-      {interestChanged && !hasHistory && <Field label="Apply interest change">
-        <select className="input" value={form.interestTiming} onChange={set('interestTiming')}>
-          <option value="next">From the next billing period</option>
-          <option value="original">Correct from the lending date</option>
-        </select>
-      </Field>}
-      {loan && <p className="text-sm text-slate-600 sm:col-span-2">{hasHistory
-        ? 'Existing billed amounts and payments are preserved. New interest terms start next period.'
-        : 'Correcting the date or principal recalculates the schedule from the lending date.'}</p>}
-      </>}
-      <div className="sm:col-span-2"><Field label="Notes"><textarea className="input" rows={2} maxLength={1000} value={form.notes} onChange={set('notes')} /></Field></div>
+        {!closed && <>
+          <Field label="Fixed monthly interest (₹, optional)" hint="Leave blank to use ROI. An entered amount repeats each month, even after partial principal repayments.">
+            <input className="input" type="number" min="0" step="0.01" placeholder="Use monthly ROI" value={form.fixedInterest} onChange={set('fixedInterest')} />
+          </Field>
+          {!fixed && <>
+            <Field label="Monthly interest rate (ROI %)"><input className="input" required type="number" min="0" max="100" step="0.01" value={form.ratePct} onChange={set('ratePct')} /></Field>
+            <Field label="Calculation method" hint="Monthly uses the opening balance. Daily adjusts for the days in the period on a 30-day basis.">
+              <select className="input" value={form.interestMethod} onChange={set('interestMethod')}><option value="monthly">Monthly</option><option value="daily">Daily</option></select>
+            </Field>
+          </>}
+          {interestChanged && !hasHistory && <Field label="Apply interest change">
+            <select className="input" value={form.interestTiming} onChange={set('interestTiming')}>
+              <option value="next">From the next billing period</option>
+              <option value="original">Correct from the lending date</option>
+            </select>
+          </Field>}
+          {loan && <p className="text-sm text-slate-600 sm:col-span-2">{hasHistory
+            ? 'Existing billed amounts and payments are preserved. New interest terms start next period.'
+            : 'Correcting the date or principal recalculates the schedule from the lending date.'}</p>}
+        </>}
+        <div className="sm:col-span-2"><Field label="Notes"><textarea className="input" rows={2} maxLength={1000} value={form.notes} onChange={set('notes')} /></Field></div>
       </fieldset>
       {review && <section className="rounded-lg bg-brand-50 p-3 text-sm" aria-live="polite">
         <h2 className="mb-2 font-semibold">After saving</h2>

@@ -4,7 +4,7 @@ import { periodValues } from '../interest/interest.service.js';
 import { Loan } from './loan.model.js';
 import { Borrower } from '../borrowers/borrower.model.js';
 import { Payment } from '../payments/payment.model.js';
-import { Notification } from '../notifications/notification.model.js';
+import { refreshLoanReminders } from '../notifications/notification.service.js';
 import { AuditLog } from '../auditLog.js';
 import { scopeFilter } from '../../middleware/auth.js';
 import { todayIST } from '../../utils/dates.js';
@@ -38,7 +38,7 @@ export function planEdit(loan, body, periods, firstPayment, today = todayIST()) 
     after.interestMethod = body.interestMethod ?? before.interestMethod;
   }
 
-  const dateChanged = +before.startDate !== +after.startDate;
+  const dateChanged = before.startDate.getTime() !== after.startDate.getTime();
   const principalChanged = before.originalPrincipalPaise !== after.originalPrincipalPaise;
   const borrowerChanged = before.borrowerId !== after.borrowerId;
   const termsChanged = before.fixedInterestPaise !== after.fixedInterestPaise ||
@@ -46,11 +46,12 @@ export function planEdit(loan, body, periods, firstPayment, today = todayIST()) 
   const repaid = before.originalPrincipalPaise - loan.outstandingPrincipalPaise;
   const paid = Boolean(firstPayment || repaid || periods.some((p) => p.interestPaidPaise > 0));
   const history = loan.rateHistory ?? [];
-  const protectedPeriods = paid || history.length > 1;
+  const closed = loan.status === 'closed';
+  const protectedPeriods = closed || paid || history.length > 1;
   const correctInterest = termsChanged && body.interestTiming === 'original';
 
-  if (loan.status === 'closed' && (dateChanged || principalChanged || borrowerChanged || termsChanged)) {
-    throw new HttpError(400, 'Only notes can be edited on a closed loan');
+  if (closed && (principalChanged || borrowerChanged || termsChanged)) {
+    throw new HttpError(400, 'Only the lending date and notes can be edited on a closed loan');
   }
   if (borrowerChanged && paid) throw new HttpError(400, 'The borrower must match the recorded payments');
   if (protectedPeriods && correctInterest) throw new HttpError(400, 'Interest changes must start next period after a payment or rate change');
@@ -74,14 +75,21 @@ export function planEdit(loan, body, periods, firstPayment, today = todayIST()) 
   }
   const unpaid = rows.filter((p) => p.status !== 'paid');
   const preview = {
+    reviewedOn: today.toISOString().slice(0, 10),
     periodCount: rows.length, outstandingPrincipalPaise: outstanding,
     unpaidInterestPaise: unpaid.reduce((sum, p) => sum + p.interestDuePaise - p.interestPaidPaise, 0),
     nextDueDate: unpaid[0]?.periodEnd ?? null,
     interestFrom: termsChanged ? (correctInterest ? after.startDate : rows.at(-1)?.periodEnd) : null,
-    status: outstanding === 0 && !unpaid.length ? 'closed' : 'active',
+    status: closed || (outstanding === 0 && !unpaid.length) ? 'closed' : 'active',
   };
   const rateHistory = history.map((entry) => ({ ...entry }));
-  if (dateChanged && rateHistory.length) rateHistory[0].effectiveFrom = after.startDate;
+  if (dateChanged && rateHistory.length) {
+    rateHistory[0].effectiveFrom = after.startDate;
+    for (const entry of rateHistory.slice(1)) {
+      const boundary = periods.findIndex((p) => p.periodEnd.getTime() === entry.effectiveFrom.getTime());
+      if (boundary >= 0) entry.effectiveFrom = rows[boundary].periodEnd;
+    }
+  }
   if (termsChanged) {
     const entry = { fixedInterestPaise: after.fixedInterestPaise, rateBps: after.monthlyRateBps,
       method: after.interestMethod, effectiveFrom: preview.interestFrom };
@@ -105,9 +113,13 @@ export async function editLoan(req, session, previewOnly = false) {
   const filter = { ...owner, loanId: loan._id };
   const periods = await InterestPeriod.find(filter).sort({ index: 1 }).lean();
   const payment = await Payment.findOne(filter).sort({ paymentDate: 1 }).select('paymentDate').lean();
-  const plan = planEdit(loan.toObject(), body, periods, payment);
+  const today = todayIST();
+  const plan = planEdit(loan.toObject(), body, periods, payment, today);
   const { before, after, rows, preview, rebuild, dateChanged, borrowerChanged, termsChanged } = plan;
   if (previewOnly) return preview;
+  if (body.reviewedOn && body.reviewedOn !== preview.reviewedOn) {
+    throw new HttpError(409, 'The billing day changed. Review your changes again.');
+  }
 
   const operations = [];
   for (const row of rows) {
@@ -137,7 +149,7 @@ export async function editLoan(req, session, previewOnly = false) {
   await loan.save();
   if (operations.length) await InterestPeriod.bulkWrite(operations, { session });
   if (rebuild || dateChanged || borrowerChanged) {
-    await Notification.deleteMany({ userId: owner.lenderId, relatedLoanId: loan._id, periodId: { $exists: true } });
+    await refreshLoanReminders(loan, today);
   }
   await AuditLog.create({ ...owner, actor: req.user.email, action: 'edit_loan', entity: 'loan', entityId: loan._id,
     meta: { before, after, interestFrom: preview.interestFrom } });

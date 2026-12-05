@@ -15,7 +15,9 @@ const { Loan } = await import('../src/modules/loans/loan.model.js');
 const { Payment } = await import('../src/modules/payments/payment.model.js');
 const { InterestPeriod } = await import('../src/modules/interest/interestPeriod.model.js');
 const { todayIST, addDays, addMonths } = await import('../src/utils/dates.js');
-const { rollLoan } = await import('../src/modules/interest/interest.service.js');
+const { rollLoan, periodValues } = await import('../src/modules/interest/interest.service.js');
+const { editLoan, planEdit } = await import('../src/modules/loans/loanEdit.js');
+const { Notification } = await import('../src/modules/notifications/notification.model.js');
 
 const id = () => new mongoose.Types.ObjectId();
 const account = (role, status = 'approved') => ({ _id: id(), email: role + '@example.test', role, status });
@@ -154,6 +156,83 @@ test('manual reminder checks only process the signed-in lender', async (t) => {
   query(t, Loan, 'find', ownRows);
   query(t, InterestPeriod, 'find', ownRows);
   assert.deepEqual(await request(lender, '/notifications/check', 'POST'), { status: 200, data: { created: 0 } });
+});
+
+test('edit access, preview and stale-write checks follow the selected portfolio', async (t) => {
+  users(t);
+  const loan = new Loan({ lenderId: lender._id, borrowerId: id(), startDate: todayIST(),
+    originalPrincipalPaise: 100_000, outstandingPrincipalPaise: 100_000, monthlyRateBps: 200 });
+  loan.__v = 2;
+  const period = new InterestPeriod(periodValues(loan, 0, 100_000)).toObject();
+  query(t, Loan, 'findOne', (filter) => loan.lenderId.equals(filter.lenderId) ? loan : null);
+  query(t, InterestPeriod, 'find', () => [period]);
+  query(t, Payment, 'findOne', () => null);
+  query(t, Borrower, 'findOne', (filter) => {
+    assert.ok(loan.lenderId.equals(filter.lenderId));
+    return loan.borrowerId.equals(filter._id) ? { name: 'Fixture', status: 'active' } : null;
+  });
+  const url = '/loans/' + loan._id;
+  const startDate = addDays(todayIST(), -40);
+  const body = { startDate, principalPaise: 300_000, fixedInterestPaise: 4500, interestTiming: 'original', version: 2 };
+  for (const [who, prefix] of [[admin, managed], [lender, '']]) {
+    const result = await request(who, prefix + url + '/preview', 'POST', body);
+    assert.equal(result.status, 200);
+    assert.equal(result.data.unpaidInterestPaise, 9000);
+    assert.equal(result.data.nextDueDate, addMonths(startDate, 1).toISOString());
+  }
+  assert.equal(loan.originalPrincipalPaise, 100_000);
+  assert.equal((await request(admin, url, 'PATCH', body)).status, 404);
+  assert.equal((await request(lender, managed + url, 'PATCH', body)).status, 403);
+  assert.equal((await request(borrower, url, 'PATCH', body)).status, 403);
+  assert.equal((await request(lender, url, 'PATCH', { ...body, version: 1 })).status, 409);
+  assert.equal((await request(lender, url, 'PATCH', { borrowerId: String(id()) })).status, 404);
+  assert.equal((await request(lender, url, 'PATCH', { startDate: '' })).status, 400);
+  assert.equal((await request(lender, url, 'PATCH', { lenderId: String(admin._id) })).status, 400);
+
+  // Exercise the schedule writes and Mongoose casting with a test session.
+  loan.save = () => loan.validate();
+  const writes = t.mock.method(InterestPeriod.collection, 'bulkWrite', async () => ({}));
+  query(t, InterestPeriod, 'findOne', () => null);
+  const cleared = t.mock.method(Notification, 'deleteMany', async () => {});
+  const audit = t.mock.method(AuditLog, 'create', async () => {});
+  const req = { params: { id: loan._id }, user: { sub: String(admin._id), email: admin.email }, portfolioLender: lender, body };
+  const result = await editLoan(req, {});
+  assert.equal(result.fixedInterestPaise, 4500);
+  assert.equal(result.monthlyRateBps, undefined);
+  assert.equal(result.outstandingPrincipalPaise, 300_000);
+  const [update, insert] = writes.mock.calls[0].arguments[0];
+  assert.ok(period._id.equals(update.updateOne.filter._id));
+  assert.equal(update.updateOne.update.$set.interestDuePaise, 4500);
+  assert.equal(insert.insertOne.document.method, 'fixed');
+  assert.ok(lender._id.equals(cleared.mock.calls[0].arguments[0].userId));
+  assert.equal(audit.mock.calls[0].arguments[0].actor, admin.email);
+});
+
+test('edits preserve allocations, repayments and prior interest on a partially paid loan', () => {
+  const day = (s) => new Date(s + 'T00:00:00Z');
+  const today = day('2026-02-14');
+  const loan = { borrowerId: id(), startDate: day('2026-01-30'), originalPrincipalPaise: 100_000,
+    outstandingPrincipalPaise: 80_000, monthlyRateBps: 200, interestMethod: 'monthly', status: 'active' };
+  const period = { ...periodValues(loan, 0, 100_000), _id: id(), interestPaidPaise: 500, status: 'partial' };
+  const plan = (body) => planEdit(loan, body, [period], { paymentDate: day('2026-02-03') }, today);
+  const result = plan({ principalPaise: 120_000, startDate: day('2026-01-31'), fixedInterestPaise: 1000 });
+  assert.equal(result.preview.outstandingPrincipalPaise, 100_000);
+  assert.equal(result.preview.unpaidInterestPaise, 1500);
+  assert.equal(result.rows[0]._id, period._id);
+  assert.deepEqual(result.preview.interestFrom, day('2026-02-28'));
+  assert.throws(() => plan({ borrowerId: String(id()) }), /borrower/);
+  assert.throws(() => plan({ principalPaise: 100 }), /already repaid/);
+  assert.throws(() => plan({ startDate: day('2026-02-04') }), /first payment/);
+  assert.throws(() => plan({ interestTiming: 'original', monthlyRateBps: 500 }), /next period/);
+  loan.status = 'closed';
+  loan.outstandingPrincipalPaise = 0;
+  period.interestPaidPaise = period.interestDuePaise;
+  period.status = 'paid';
+  const closed = plan({ startDate: day('2026-01-29'), notes: 'Corrected' });
+  assert.equal(closed.preview.status, 'closed');
+  assert.equal(closed.preview.nextDueDate, null);
+  assert.deepEqual(closed.rows[0].periodStart, day('2026-01-29'));
+  assert.throws(() => plan({ principalPaise: 200_000 }), /closed/);
 });
 
 test('loan creation defaults to today and ROI, or bills a backdated fixed amount each month', async (t) => {
