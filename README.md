@@ -5,14 +5,14 @@ immutable payment history with reversals, interest-period history, in-app due-da
 
 Stack: React + Vite + Tailwind · Node + Express · MongoDB (Mongoose) · JWT · node-cron.
 
-## Run it
+## Getting started
 
 Use Node 24 LTS and a MongoDB (local or Atlas). Catalyst is configured for Node 24.
 
 ```bash
 # 1. API
 cd server
-npm install
+npm ci
 cp .env.example .env      # set MONGODB_URI, JWT_SECRET, OWNER_EMAIL, OWNER_PASSWORD
 npm run seed              # creates your login
 npm run seed:demo         # optional: sample borrowers, loans and payments (empty DB only)
@@ -20,17 +20,27 @@ npm run dev               # http://localhost:5000
 
 # 2. Web app (second terminal)
 cd client
-npm install
+npm ci
 npm run dev               # http://localhost:5173  (proxies /api to :5000)
 ```
 
-Tests (interest engine): `cd server && npm test`
+Run `npm test` from the repository root for configuration, interest calculations, portfolio access and loan-edit tests. Deployment checks run with `npm run test:deployment` after building the backend.
+
+## Repository structure
+
+| Directory | Purpose |
+|---|---|
+| `client/` | React interface, bundled assets and third-party license notices |
+| `server/` | Express API, database models, jobs, seed scripts and tests |
+| `scripts/` | Reproducible build, deployment preparation and verification tools |
+
+Use `.env.example` files as templates. Keep actual credentials and generated output outside source control. The owner seed creates or resets the configured administrator; use demo data only with an empty development database.
 
 ## Zoho Catalyst deployment
 
 See [CATALYST_DEPLOYMENT.md](CATALYST_DEPLOYMENT.md) for the build, private environment settings,
-scheduled notifications, verification results, deployment approval scope and remaining production limitations.
-The complete file-by-file change record is [CATALYST_CHANGES.md](CATALYST_CHANGES.md).
+scheduled notifications, verification and operational requirements.
+Release summaries are recorded in [CATALYST_CHANGES.md](CATALYST_CHANGES.md).
 
 The frontend is deployed separately on Catalyst Web Client Hosting; the API runs on AppSail.
 
@@ -39,17 +49,7 @@ The frontend is deployed separately on Catalyst Web Client Hosting; the API runs
 
 Both are in the existing **Development** environment. From the repository root:
 
-```bash
-npm run prepare:catalyst-env
-npm run build:catalyst -- --backend
-# For the frontend build, first set VITE_API_URL to the deployed backend origin.
-npm run build:catalyst -- --frontend
-npm test
-npm run test:deployment
-npm run check:database
-```
-
-These commands do not deploy. Keep `.env.catalyst.local` private; the build does not include it.
+Follow the deployment guide for the exact PowerShell build and deploy commands. Pushing source to GitHub and deploying to Catalyst are separate steps unless an automatic deployment pipeline is configured.
 
 ## Roles and approvals
 
@@ -98,7 +98,7 @@ Existing multi-user records stay with their saved lender. This change needs no d
 - A daily job (default 9:00 AM IST, `CRON_SCHEDULE`) adds a notification for each unpaid interest period that is due
   in 3 days and again on the due date (`NOTIFY_DAYS_BEFORE=3,0`). Paid periods and inactive borrowers are skipped.
 - The same period never notifies twice for the same day offset, so running the check repeatedly is safe.
-- The check also runs when the server starts, and "Check now" in the bell runs it on demand.
+- With the local timer enabled, the check also runs when the server starts. "Check now" in the bell runs it on demand.
 - The server must be running at the scheduled time. If it was off on the exact day, that day's notification is missed
   (the Dashboard still lists anything overdue).
 - On AppSail the in-process timer is disabled. Configure Catalyst Cron to call the protected job endpoint
@@ -110,3 +110,8 @@ Existing multi-user records stay with their saved lender. This change needs no d
 - Use a long random `JWT_SECRET`, HTTPS, and set `CLIENT_ORIGIN` to your real site.
 - Loan edits and payments use transactions on Atlas or a MongoDB replica set. Schedule and borrower corrections require this setup. Standalone MongoDB supports payments without transactions.
 - Review audit logs (`auditLogs` collection) periodically.
+- Verify backups, transaction rollback, concurrent writes and browser workflows in a separate test environment before Production promotion.
+
+## Third-party notices
+
+Bundled font and icon license notices are in [`client/public/licenses`](client/public/licenses). No project-wide open-source license has been selected; third-party notices apply to their respective assets and dependencies.
