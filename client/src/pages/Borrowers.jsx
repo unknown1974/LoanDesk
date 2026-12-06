@@ -1,5 +1,6 @@
+import { Search } from 'lucide-react';
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useLocation, Link } from 'react-router-dom';
 import { usePortfolio } from '../components/PortfolioLayout.jsx';
 import { inr } from '../format.js';
 import { ErrorMsg, Field, Loading, PageTitle, Table, Badge, useLoad } from '../components/ui.jsx';
@@ -42,13 +43,16 @@ export function BorrowerForm({ initial = empty, onSaved, onCancel, id }) {
 export default function Borrowers() {
   const { request, path } = usePortfolio();
   const [q, setQ] = useState('');
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(Boolean(useLocation().state?.create));
   const { data, error, loading, reload } = useLoad(() => request(`/borrowers?q=${encodeURIComponent(q)}`), [q]);
   return (
     <div>
       <PageTitle action={<button className="btn" onClick={() => setAdding(true)}>+ Add borrower</button>}>Borrowers</PageTitle>
       {adding && <BorrowerForm onCancel={() => setAdding(false)} onSaved={() => { setAdding(false); reload(); }} />}
-      <input className="input mb-3" placeholder="Search by name or phone" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="relative mb-4 max-w-md">
+        <Search size={18} className="absolute left-3 top-3.5 text-slate-500" />
+        <input className="input pl-10" type="search" aria-label="Search borrowers" placeholder="Search by name or phone" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
       <ErrorMsg>{error}</ErrorMsg>
       {loading && !data ? <Loading /> : (
         <Table head={['Name', 'Phone', 'Active loans', 'Principal outstanding', 'Status']} empty={data?.length === 0 ? 'No borrowers found.' : null}>

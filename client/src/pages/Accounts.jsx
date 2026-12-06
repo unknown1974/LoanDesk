@@ -20,13 +20,14 @@ function CreateLender({ onDone }) {
       <Field label="Name"><input className="input" required value={form.name} onChange={set('name')} /></Field>
       <Field label="Email"><input className="input" type="email" required value={form.email} onChange={set('email')} /></Field>
       <Field label="Mobile number"><input className="input" required inputMode="numeric" value={form.phone} onChange={set('phone')} /></Field>
-      <Field label="Temporary password" hint="At least 10 characters. Ask them to change it after first login."><input className="input" type="text" required minLength={10} value={form.password} onChange={set('password')} /></Field>
+      <Field label="Temporary password" hint="At least 10 characters. Ask them to change it after first login."><input className="input" type="password" autoComplete="new-password" required minLength={10} value={form.password} onChange={set('password')} /></Field>
       <div className="sm:col-span-2"><button className="btn">Create lender</button></div>
     </form>
   );
 }
 
 export default function Accounts() {
+  const [creating, setCreating] = useState(false);
   const isSuper = getUser()?.role === 'superadmin';
   const users = useLoad(() => api('/users'));
   const borrowers = useLoad(() => api('/users/borrower-options'));
@@ -47,9 +48,9 @@ export default function Accounts() {
 
   return (
     <div>
-      <PageTitle>Accounts</PageTitle>
+      <PageTitle action={isSuper && <button className="btn" aria-expanded={creating} onClick={() => setCreating(!creating)}>{creating ? "Cancel" : "+ Create lender"}</button>}>Accounts</PageTitle>
       <ErrorMsg>{error || users.error || borrowers.error}</ErrorMsg>
-      {isSuper && <CreateLender onDone={users.reload} />}
+      {isSuper && creating && <CreateLender onDone={() => { setCreating(false); users.reload(); }} />}
 
       <h2 className="mb-2 font-semibold">Pending requests</h2>
       <Table head={['Name', 'Contact', 'Type', ...(isSuper ? ['Lender'] : []), 'Requested', 'Action']} empty={pending.length === 0 ? 'No pending requests.' : null}>
@@ -63,7 +64,7 @@ export default function Accounts() {
             <td className="td">
               <div className="flex flex-wrap items-center gap-2">
                 {u.role === 'borrower' && (
-                  <select className="input max-w-[14rem] py-1" value={choice[u.id] || ''} onChange={(e) => setChoice({ ...choice, [u.id]: e.target.value })}>
+                  <select aria-label={"Borrower record for " + u.name} className="input sm:max-w-[18rem] py-1" value={choice[u.id] || ''} onChange={(e) => setChoice({ ...choice, [u.id]: e.target.value })}>
                     <option value="">Auto: match by phone or create new</option>
                     {candidates(u).map((b) => <option key={b._id} value={b._id}>Link to {b.name} ({b.phone})</option>)}
                   </select>

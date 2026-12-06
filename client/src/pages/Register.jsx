@@ -1,3 +1,5 @@
+import AuthLayout, { Password } from '../components/AuthLayout.jsx';
+import { CircleCheck } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api.js';
@@ -23,21 +25,21 @@ export default function Register({ kind }) {
 
   if (done) {
     return (
-      <div className="flex min-h-screen items-center justify-center p-4">
-        <div className="card w-full max-w-sm space-y-3 text-center">
-          <div className="text-lg font-semibold">Request sent</div>
+      <AuthLayout>
+        <div className="w-full space-y-4 text-center">
+          <CircleCheck size={40} className="mx-auto text-teal-600" /><h1 role="status" className="page-heading">Request sent</h1>
           <p className="text-sm text-slate-600">{isBorrower ? 'Your lender (or the super admin) will review it. You can sign in once it is approved.' : 'The super admin will review your request. You can sign in once it is approved.'}</p>
           <Link className="btn w-full" to="/login">Back to sign in</Link>
         </div>
-      </div>
+      </AuthLayout>
     );
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center p-4">
-      <form onSubmit={submit} className="card w-full max-w-sm space-y-3">
+    <AuthLayout>
+      <form onSubmit={submit} className="w-full space-y-4">
         <div>
-          <div className="text-xl font-bold text-brand-700">{isBorrower ? 'Request a borrower login' : 'Request a lender account'}</div>
+          <h1 className="mb-2 text-2xl font-bold tracking-tight">{isBorrower ? 'Request a borrower login' : 'Request a lender account'}</h1>
           <div className="text-sm text-slate-500">{isBorrower ? 'You will be able to view your loan amount, dues and status.' : 'You will be able to manage your own borrowers and loans.'}</div>
         </div>
         <ErrorMsg>{error}</ErrorMsg>
@@ -45,10 +47,10 @@ export default function Register({ kind }) {
         <Field label="Email"><input className="input" type="email" required value={form.email} onChange={set('email')} /></Field>
         <Field label="Mobile number" hint={isBorrower ? 'Use the number your lender has for you. It helps match your loan record.' : '10-digit Indian mobile'}><input className="input" required inputMode="numeric" value={form.phone} onChange={set('phone')} /></Field>
         {isBorrower && <Field label="Lender code" hint="Ask the person who lent you money for their code."><input className="input uppercase" required value={form.lenderCode} onChange={set('lenderCode')} /></Field>}
-        <Field label="Password" hint="At least 10 characters"><input className="input" type="password" autoComplete="new-password" required minLength={10} value={form.password} onChange={set('password')} /></Field>
+        <Password hint="At least 10 characters" autoComplete="new-password" required minLength={10} value={form.password} onChange={set('password')} />
         <button className="btn w-full" disabled={busy}>{busy ? 'Sending…' : 'Send request'}</button>
         <Link className="block text-center text-sm text-brand-600 hover:underline" to="/login">Back to sign in</Link>
       </form>
-    </div>
+    </AuthLayout>
   );
 }

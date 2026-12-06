@@ -76,7 +76,7 @@ export default function LoanDetail() {
         <Link className="text-brand-600 hover:underline" to={path(`/borrowers/${borrower._id}`)}>{borrower.name}</Link> · loan
       </PageTitle>
       <ErrorMsg>{actionError}</ErrorMsg>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid gap-3 min-[460px]:grid-cols-2 xl:grid-cols-4">
         <Stat label="Principal outstanding" value={inr(loan.outstandingPrincipalPaise)} />
         <Stat label="Interest unpaid" value={inr(loan.unpaidInterestPaise)} tone={loan.overdueInterestPaise ? 'red' : undefined} />
         <Stat label="Interest / month" value={monthlyInterestLabel(loan)} />

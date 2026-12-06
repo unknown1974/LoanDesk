@@ -6,10 +6,10 @@ function LoanCard({ loan }) {
   return (
     <div className="card space-y-4">
       <div className="flex items-center justify-between">
-        <div className="font-semibold">Loan of {inr(loan.originalPrincipalPaise)}</div>
+        <div className="text-lg font-bold">Loan of {inr(loan.originalPrincipalPaise)}</div>
         <Badge status={loan.status} />
       </div>
-      <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 rounded-xl bg-slate-50 p-4 text-sm md:grid-cols-4">
         <div><div className="text-xs text-slate-500">Principal outstanding</div><div className="font-semibold">{inr(loan.outstandingPrincipalPaise)}</div></div>
         <div><div className="text-xs text-slate-500">Interest per month</div><div className="font-semibold">{monthlyInterestLabel(loan)}</div></div>
         <div><div className="text-xs text-slate-500">Time so far</div><div className="font-semibold">{loan.monthsRunning} month{loan.monthsRunning === 1 ? '' : 's'}</div><div className="text-xs text-slate-500">since {fmtDate(loan.startDate)}</div></div>
@@ -57,11 +57,11 @@ export default function Portal() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-semibold">Hello, {data.borrower.name}</h1>
-        <div className="text-sm text-slate-500">Lender: {data.lender.name}{data.lender.phone && ` · ${data.lender.phone}`}</div>
+        <h1 className="page-heading mb-2">Hello, {data.borrower.name}</h1>
+        <div className="text-sm text-slate-500">Your lender · {data.lender.name}{data.lender.phone && <> · <a className="text-brand-600" href={"tel:" + data.lender.phone}>{data.lender.phone}</a></>}</div>
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Stat label="Principal outstanding" value={inr(data.totals.outstandingPrincipalPaise)} />
+        <Stat featured label="Principal outstanding" value={inr(data.totals.outstandingPrincipalPaise)} />
         <Stat label="Interest unpaid" value={inr(data.totals.unpaidInterestPaise)} />
         <Stat label="Next due" value={fmtDate(data.totals.nextDueDate)} />
       </div>

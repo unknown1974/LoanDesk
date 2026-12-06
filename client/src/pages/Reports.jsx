@@ -17,10 +17,10 @@ export default function Reports() {
       <section>
         <div className="mb-2 flex items-center justify-between">
           <h2 className="font-semibold">Collections {year}</h2>
-          <div className="flex gap-2"><button className="btn-secondary" onClick={() => setYear(year - 1)}>←</button><button className="btn-secondary" onClick={() => setYear(year + 1)}>→</button></div>
+          <div className="flex gap-2"><button className="btn-secondary" aria-label="Previous year" onClick={() => setYear(year - 1)}>←</button><button className="btn-secondary" aria-label="Next year" onClick={() => setYear(year + 1)}>→</button></div>
         </div>
         <ErrorMsg>{col.error}</ErrorMsg>
-        {col.loading && !col.data ? <Loading /> : col.data && (
+        {col.loading ? <Loading /> : col.data && (
           <Table head={['Month', 'Interest collected', 'Principal repaid']}>
             {col.data.months.map((m) => <tr key={m.month}><td className="td">{MONTHS[m.month - 1]}</td><td className="td">{inr(m.interestPaise)}</td><td className="td">{inr(m.principalPaise)}</td></tr>)}
             <tr className="bg-slate-50 font-semibold"><td className="td">Total</td><td className="td">{inr(col.data.totalInterestPaise)}</td><td className="td">{inr(col.data.totalPrincipalPaise)}</td></tr>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { usePortfolio } from '../components/PortfolioLayout.jsx';
 import { inr, fmtDate, isoDate, monthlyInterestLabel, toPaise, pctToBps, todayInputValue } from '../format.js';
 import { ErrorMsg, Field, Loading, PageTitle, Table, Badge, useLoad } from '../components/ui.jsx';
@@ -118,15 +118,16 @@ export function LoanForm({ borrowers, loan, hasPayments, onSaved, onCancel }) {
 export default function Loans() {
   const { request, path } = usePortfolio();
   const [status, setStatus] = useState('active');
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(Boolean(useLocation().state?.create));
   const { data, error, loading } = useLoad(() => request(`/loans?status=${status}`), [status]);
   const borrowers = useLoad(() => request('/borrowers?status=active'));
   return (
     <div>
       <PageTitle action={<button className="btn" onClick={() => setAdding(true)}>+ New loan</button>}>Loans</PageTitle>
-      {adding && borrowers.data && <LoanForm borrowers={borrowers.data} onCancel={() => setAdding(false)} />}
-      <div className="mb-3 flex gap-2">
-        {['active', 'closed'].map((s) => <button key={s} onClick={() => setStatus(s)} className={status === s ? 'btn' : 'btn-secondary'}>{s[0].toUpperCase() + s.slice(1)}</button>)}
+      {adding && borrowers.data?.length === 0 && <div className="card mb-4">Add an active borrower before creating a loan. <Link className="font-semibold text-brand-600 underline" to={path('/borrowers')} state={{ create: true }}>Add borrower</Link></div>}
+      {adding && borrowers.data?.length > 0 && <LoanForm borrowers={borrowers.data} onCancel={() => setAdding(false)} />}
+      <div className="tabs mb-4">
+        {['active', 'closed'].map((s) => <button key={s} onClick={() => setStatus(s)} aria-pressed={status === s}>{s[0].toUpperCase() + s.slice(1)}</button>)}
       </div>
       <ErrorMsg>{error || borrowers.error}</ErrorMsg>
       {loading && !data ? <Loading /> : (

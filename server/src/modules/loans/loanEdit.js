@@ -83,6 +83,10 @@ export function planEdit(loan, body, periods, firstPayment, today = todayIST()) 
     status: closed || (outstanding === 0 && !unpaid.length) ? 'closed' : 'active',
   };
   const rateHistory = history.map((entry) => ({ ...entry }));
+  if (!rateHistory.length && termsChanged && !correctInterest) {
+    rateHistory.push({ fixedInterestPaise: before.fixedInterestPaise, rateBps: before.monthlyRateBps,
+      method: before.interestMethod, effectiveFrom: after.startDate });
+  }
   if (dateChanged && rateHistory.length) {
     rateHistory[0].effectiveFrom = after.startDate;
     for (const entry of rateHistory.slice(1)) {

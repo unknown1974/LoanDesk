@@ -84,7 +84,8 @@ Existing multi-user records stay with their saved lender. This change needs no d
 - Percentage interest for a period is calculated on the **principal at the start of that period**, then frozen
   (rate, method and principal are snapshotted on the period). Principal repaid mid-period lowers the *next* period.
 - Methods: `monthly` (principal × rate) or `daily` (principal × rate ÷ 30 × days in period).
-- Rate changes only affect periods created afterwards; the loan keeps a rate history.
+- In **Loans**, open a loan and choose **Edit loan**. Admins can edit the selected portfolio and lenders can edit their own. **Review changes** previews the next due date, principal and unpaid interest before saving.
+- New interest terms start next period by default. Before the first payment or rate change, you can correct interest from the original lending date. Date and principal corrections then recalculate the schedule. After a payment or rate change, existing billed amounts are preserved. Recorded payments keep their borrower. Closed loans allow date and note corrections.
 - Interest payments are applied to the oldest unpaid periods first; partial payments are supported.
 - Payments can't be edited or deleted. A wrong entry is fixed with **Reverse**, which adds a reversal record.
   A principal payment can't be reversed once a new interest period has started (it would rewrite interest already calculated).
@@ -107,6 +108,5 @@ Existing multi-user records stay with their saved lender. This change needs no d
 ## Before production
 
 - Use a long random `JWT_SECRET`, HTTPS, and set `CLIENT_ORIGIN` to your real site.
-- Enable MongoDB Atlas backups. Recording a payment writes several documents without a transaction
-  (works on standalone MongoDB); on Atlas you can wrap it in a session transaction.
+- Loan edits and payments use transactions on Atlas or a MongoDB replica set. Schedule and borrower corrections require this setup. Standalone MongoDB supports payments without transactions.
 - Review audit logs (`auditLogs` collection) periodically.

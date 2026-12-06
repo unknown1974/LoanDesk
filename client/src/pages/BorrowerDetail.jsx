@@ -20,11 +20,11 @@ export default function BorrowerDetail() {
       <PageTitle action={<div className="flex gap-2 print:hidden"><button className="btn-secondary" onClick={() => window.print()}>Print statement</button><button className="btn-secondary" onClick={() => setEditing(true)}>Edit</button></div>}>{b.name}</PageTitle>
       {editing && <BorrowerForm id={id} initial={b} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); }} />}
       <div className="card mb-4 text-sm">
-        <div>📞 {b.phone} {b.address && <>· {b.address}</>}</div>
+        <div><a href={"tel:" + b.phone} className="font-semibold text-brand-600">{b.phone}</a> {b.address && <>· {b.address}</>}</div>
         <div className="mt-1"><Badge status={b.status} /></div>
         {b.notes && <div className="mt-1">{b.notes}</div>}
       </div>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid gap-3 min-[460px]:grid-cols-2 xl:grid-cols-4">
         <Stat label="Principal outstanding" value={inr(totals.outstandingPrincipalPaise)} />
         <Stat label="Interest unpaid" value={inr(totals.interestUnpaidPaise)} />
         <Stat label="Interest paid" value={inr(totals.interestPaidPaise)} />

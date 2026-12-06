@@ -1,3 +1,5 @@
+import AuthLayout, { Password } from '../components/AuthLayout.jsx';
+import { ArrowRight, ChevronRight, UserRound, BriefcaseBusiness } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, setToken, setUser } from '../api.js';
@@ -20,25 +22,19 @@ export default function Login() {
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
 
-  return (
-    <div className="flex min-h-screen items-center justify-center p-4">
-      <div className="w-full max-w-sm space-y-4">
-        <form onSubmit={submit} className="card space-y-4">
-          <div>
-            <div className="text-2xl font-bold text-brand-700">LoanDesk</div>
-            <div className="text-sm text-slate-500">Sign in to continue</div>
-          </div>
-          <ErrorMsg>{error}</ErrorMsg>
-          <Field label="Email"><input className="input" type="email" autoComplete="username" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
-          <Field label="Password"><input className="input" type="password" autoComplete="current-password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
-          <button className="btn w-full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-        </form>
-        <div className="card space-y-1 text-center text-sm">
-          <div className="text-slate-500">New here?</div>
-          <Link className="block text-brand-600 hover:underline" to="/register/borrower">Request a borrower login</Link>
-          <Link className="block text-brand-600 hover:underline" to="/register/lender">Request a lender account</Link>
-        </div>
-      </div>
+  return <AuthLayout>
+    <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Welcome back</h1>
+    <p className="mb-7 mt-2 text-slate-500">Sign in to your LoanDesk account.</p>
+    <form onSubmit={submit} className="space-y-5">
+      <ErrorMsg>{error}</ErrorMsg>
+      <Field label="Email"><input className="input" type="email" autoComplete="username" required value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} /></Field>
+      <Password required autoComplete="current-password" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} />
+      <button className="btn min-h-12 w-full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<ArrowRight size={17} /></button>
+    </form>
+    <div className="my-6 flex items-center gap-4 text-sm text-slate-500"><hr className="flex-1" />New to LoanDesk?<hr className="flex-1" /></div>
+    <div className="space-y-3">
+      <Link className="auth-link" to="/register/borrower"><UserRound className="text-blue-600" size={19} />Request a borrower login<ChevronRight size={17} className="ml-auto" /></Link>
+      <Link className="auth-link" to="/register/lender"><BriefcaseBusiness className="text-blue-600" size={19} />Request a lender account<ChevronRight size={17} className="ml-auto" /></Link>
     </div>
-  );
+  </AuthLayout>;
 }

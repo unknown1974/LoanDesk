@@ -2,11 +2,86 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer base {
+  html { scroll-padding-top: 7rem; }
+  body { font-family: 'DM Sans Variable', system-ui, sans-serif; overflow-wrap: anywhere; }
+  #root { background: #f4f7fb; color: #152441; }
+  svg { flex-shrink: 0; }
+  :focus-visible { outline: 3px solid #478aff; outline-offset: 3px; }
+  button, a { touch-action: manipulation; }
+  fieldset, input, select, textarea { min-width: 0; max-width: 100%; }
+  h2 { letter-spacing: -.02em; font-size: 1.1rem; }
+}
+
 @layer components {
-  .input { @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100; }
-  .btn { @apply inline-flex items-center justify-center rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50; }
-  .btn-secondary { @apply inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50; }
-  .card { @apply rounded-xl border border-slate-200 bg-white p-4 shadow-sm; }
-  .th { @apply px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-500; }
-  .td { @apply px-3 py-2 text-sm; }
+  .workspace { @apply mx-auto max-w-[1440px] px-4 sm:px-7 xl:px-10; }
+  .sidebar { @apply overflow-y-auto bg-[#101f38] text-white; }
+  .drawer { margin: 0; height: 100dvh; max-height: none; width: min(18rem, 87vw); }
+  .drawer::backdrop { background: #0c1c39a6; backdrop-filter: blur(3px); }
+  body:has(.drawer[open]) { overflow: hidden; }
+  .nav-item { @apply flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors; }
+  .icon-btn { @apply inline-flex size-11 shrink-0 items-center justify-center rounded-xl transition-colors; }
+  .avatar { @apply inline-grid size-9 shrink-0 place-content-center rounded-full bg-indigo-100 text-sm font-bold uppercase text-indigo-700; }
+  .page-heading { @apply min-w-0 text-2xl font-bold tracking-tight sm:text-[29px] sm:leading-tight; }
+  .input { @apply min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-100 disabled:bg-slate-50 sm:text-sm; }
+  .btn, .btn-secondary { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold shadow-sm transition active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn { @apply bg-brand-600 text-white hover:bg-brand-700 hover:shadow-md; }
+  .btn-secondary { @apply border border-slate-300 bg-white text-slate-700 hover:border-blue-300 hover:bg-brand-50; }
+  .card, .records { box-shadow: 0 3px 12px -6px #1839651c; }
+  .card { @apply min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5; }
+  .highlight {
+    @apply border-transparent text-white;
+    background: repeating-radial-gradient(circle at 120% 0, transparent 0 19px, #ffffff1c 20px 21px, transparent 22px 25px), linear-gradient(125deg,#1742b1,#2663ed);
+  }
+  .amount { @apply text-[23px] font-bold leading-tight tracking-tight tabular-nums; }
+  .tabs { @apply flex w-fit flex-wrap gap-1 rounded-xl bg-slate-200/70 p-1; }
+  .tabs button { @apply min-h-10 rounded-lg px-3 text-sm font-medium text-slate-600 transition hover:text-brand-700; }
+  .tabs button[aria-pressed=true] { @apply bg-white font-semibold text-brand-700 shadow-sm; }
+  .th { @apply px-4 py-3 text-left text-xs font-semibold text-slate-600; }
+  .td { @apply px-4 py-4 text-sm tabular-nums; }
+  .records tbody tr { @apply transition-colors hover:bg-blue-50/50; }
+  .auth-art { background: linear-gradient(130deg,#0d1f46d9,#10339b24 65%), url('./assets/architecture.jpg') center/cover; }
+  .auth-link { @apply flex min-h-14 items-center gap-3 rounded-xl border border-slate-200 px-4 text-sm font-semibold transition hover:border-blue-300 hover:bg-brand-50 hover:text-brand-600; }
+}
+
+@media screen and (max-width: 767px) {
+  .metric { position: relative; padding-left: 4.25rem; }
+  .metric > div:first-child > div { position: absolute; left: 1rem; top: 1rem; }
+  .metric .amount { margin-top: .25rem; }
+  .schedule .tabs { width: 100%; gap: 0; }
+  .schedule .tabs button { padding-inline: .3rem; flex: 1 0 auto; font-size: .8rem; }
+  .records table, .records tbody, .records tbody tr { display: block; width: 100%; }
+  .records thead { @apply sr-only; }
+  .records tbody tr { @apply p-4; }
+  .records tbody tr + tr { border-top: 5px solid #f1f5f9; }
+  .records td { display: block; padding: .32rem 0 .32rem 42%; position: relative; min-height: 2.35rem; }
+  .records td::before { content: attr(data-label); position: absolute; left: 0; width: 39%; color: #566782; font: 500 .76rem/1.2 'DM Sans Variable', sans-serif; }
+  .records td:first-child { font-weight: 650; }
+  .records td[data-label="Action"] { padding-left: 0; }
+  .records td[data-label="Action"]::before, .records td:empty { display: none; }
+  .records td[data-label="Action"] :is(button, a) { display: inline-flex; align-items: center; min-height: 44px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .enter, form.card { animation: enter .28s ease-out; }
+  .metric { animation: enter .36s ease-out backwards; animation-delay: calc(var(--i) * 45ms); }
+  .drawer[open] { animation: slide .22s ease-out; }
+  .due-ring { animation: reveal .5s ease-out; }
+  .schedule .records { animation: enter .23s ease-out; }
+  @keyframes enter { from { opacity: 0; transform: translateY(7px); } }
+  @keyframes slide { from { transform: translateX(-100%); } }
+  @keyframes reveal { from { opacity: .25; transform: scale(.86); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+@media screen and (min-width: 768px) {
+  .records .th, .records .td { overflow-wrap: break-word; }
+  .records td { max-width: 25rem; }
+}
+@media print {
+  #root { background: white; }
+  .records { overflow: visible; }
+  tr, .card { break-inside: avoid; }
+  .highlight { background: white; color: black; }
+  .td, .th { padding: 5px; }
 }
