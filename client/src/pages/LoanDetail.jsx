@@ -44,7 +44,7 @@ function EditLoan({ data, onDone }) {
     <>
       <PageTitle>Edit loan · {borrower.name}</PageTitle>
       <ErrorMsg>{options.error}</ErrorMsg>
-      <LoanForm loan={loan} borrowers={borrowers} hasPayments={payments.length > 0} onCancel={onDone} onSaved={onDone} />
+      <LoanForm loan={loan} borrowers={borrowers} hasPayments={payments.length > 0} interestEdit={data.interestEdit} onCancel={onDone} onSaved={onDone} />
     </>
   );
 }

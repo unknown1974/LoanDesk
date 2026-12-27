@@ -1,7 +1,7 @@
 export const inr = (paise = 0) =>
   '₹' + (paise / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
 export const toPaise = (rupees) => Math.round(Number(rupees) * 100);
-export const bpsToPct = (bps) => `${(bps / 100).toFixed(bps % 100 ? 2 : 0).replace(/\.?0+$/, '')}%`;
+export const bpsToPct = (bps) => `${bps / 100}%`;
 export const pctToBps = (pct) => Math.round(Number(pct) * 100);
 export const monthlyInterestLabel = ({ fixedInterestPaise, monthlyRateBps, rateBps }) =>
   fixedInterestPaise != null ? `${inr(fixedInterestPaise)} fixed` : bpsToPct(monthlyRateBps ?? rateBps);

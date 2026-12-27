@@ -85,12 +85,12 @@ Existing multi-user records stay with their saved lender. This change needs no d
   (rate, method and principal are snapshotted on the period). Principal repaid mid-period lowers the *next* period.
 - Methods: `monthly` (principal × rate) or `daily` (principal × rate ÷ 30 × days in period).
 - In **Loans**, open a loan and choose **Edit loan**. Admins can edit the selected portfolio and lenders can edit their own. **Review changes** previews the next due date, principal and unpaid interest before saving.
-- New interest terms start next period by default. Before the first payment or rate change, you can correct interest from the original lending date. Date and principal corrections then recalculate the schedule. After a payment or rate change, existing billed amounts are preserved. Recorded payments keep their borrower. Closed loans allow date and note corrections.
+- Before a payment or a rate change takes effect, editing interest defaults to a correction from the lending date. The review shows the original bill before and after recalculation. Choose **From the next billing period** to schedule a change. To apply an already scheduled change immediately on an eligible loan, reopen **Edit loan** and select **Correct from the lending date**. After a payment or an effective rate change, new terms start next period. Closed loans allow date and note corrections.
 - Interest payments are applied to the oldest unpaid periods first; partial payments are supported.
 - Payments can't be edited or deleted. A wrong entry is fixed with **Reverse**, which adds a reversal record.
   A principal payment can't be reversed once a new interest period has started (it would rewrite interest already calculated).
 - **Lending date** defaults to today in India. For late entries, use the actual day the money was lent. LoanDesk generates the elapsed billing periods and the current one. Record any payments already collected separately.
-- **Fixed monthly interest** is optional. Leave it blank and enter the monthly ROI to calculate interest by percentage. Enter a rupee amount to charge that exact amount each month while principal remains, even after partial repayments. Zero means interest-free. Switching to ROI on the loan page applies from the next period.
+- **Fixed monthly interest** is optional. Leave it blank and enter the monthly ROI to calculate interest by percentage. Enter a rupee amount to charge that exact amount each month while principal remains, even after partial repayments. Zero means interest-free.
 
 ## Notifications
 

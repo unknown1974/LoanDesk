@@ -74,6 +74,10 @@ export async function rollCurrentLoan(loan, today = todayIST()) {
   if (loan.status !== 'active' || loan.outstandingPrincipalPaise === 0) return loan;
   const currentPeriod = await InterestPeriod.exists({ loanId: loan._id, lenderId: loan.lenderId, periodEnd: { $gt: today } });
   if (currentPeriod) return loan;
+  return advanceSchedule(loan, today);
+}
+
+function advanceSchedule(loan, today) {
   return loanWrite(async (session) => {
     const current = session ? await Loan.findOne({ _id: loan._id, lenderId: loan.lenderId }) : loan;
     return rollLoan(current, today);
@@ -82,7 +86,20 @@ export async function rollCurrentLoan(loan, today = todayIST()) {
 
 export async function rollAllActiveLoans(today = todayIST(), scope = {}) {
   const loans = await Loan.find({ status: 'active', ...scope });
-  for (const loan of loans) await rollCurrentLoan(loan, today);
+  // An overdue or prepaid loan may already have a current billing period.
+  // Check periods, not nextDueDate, in bounded batches even for the global job.
+  const billable = loans.filter(loan => loan.outstandingPrincipalPaise > 0);
+  const batchSize = 250;
+  for (let i = 0; i < billable.length; i += batchSize) {
+    const batch = billable.slice(i, i + batchSize);
+    const periods = await InterestPeriod.find({
+      ...scope, loanId: { $in: batch.map(loan => loan._id) }, periodEnd: { $gt: today },
+    }).select('loanId lenderId -_id').lean();
+    const current = new Set(periods.map(p => `${p.lenderId}:${p.loanId}`));
+    for (const loan of batch) {
+      if (!current.has(`${loan.lenderId}:${loan._id}`)) await advanceSchedule(loan, today);
+    }
+  }
   return loans.length;
 }
 

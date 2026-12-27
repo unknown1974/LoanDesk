@@ -4,7 +4,7 @@ import { usePortfolio } from '../components/PortfolioLayout.jsx';
 import { inr, fmtDate, isoDate, monthlyInterestLabel, toPaise, pctToBps, todayInputValue } from '../format.js';
 import { ErrorMsg, Field, Loading, PageTitle, Table, Badge, useLoad } from '../components/ui.jsx';
 
-export function LoanForm({ borrowers, loan, hasPayments, onSaved, onCancel }) {
+export function LoanForm({ borrowers, loan, hasPayments, interestEdit, onSaved, onCancel }) {
   const { request, path } = usePortfolio();
   const nav = useNavigate();
   const [form, setForm] = useState(() => ({
@@ -14,13 +14,12 @@ export function LoanForm({ borrowers, loan, hasPayments, onSaved, onCancel }) {
     fixedInterest: loan?.fixedInterestPaise != null ? String(loan.fixedInterestPaise / 100) : '',
     interestMethod: loan?.interestMethod ?? 'monthly',
     startDate: loan ? isoDate(loan.startDate) : null,
-    interestTiming: 'next',
+    interestTiming: '',
     notes: loan?.notes ?? '',
   }));
   const fixed = form.fixedInterest !== '';
   const today = todayInputValue();
   const closed = loan?.status === 'closed';
-  const hasHistory = hasPayments || loan?.rateHistory?.length > 1;
   const [review, setReview] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -30,6 +29,8 @@ export function LoanForm({ borrowers, loan, hasPayments, onSaved, onCancel }) {
     : { monthlyRateBps: pctToBps(form.ratePct), interestMethod: form.interestMethod };
   const interestChanged = loan && (terms.fixedInterestPaise !== loan.fixedInterestPaise ||
     terms.monthlyRateBps !== loan.monthlyRateBps || (!fixed && terms.interestMethod !== loan.interestMethod));
+  const showTiming = interestEdit?.canCorrectOriginal && (interestChanged || interestEdit.hasScheduledChange);
+  const timing = showTiming ? form.interestTiming || (interestChanged ? 'original' : 'next') : 'next';
   const submit = async (e) => {
     e.preventDefault(); setError('');
     if (busy) return;
@@ -43,7 +44,7 @@ export function LoanForm({ borrowers, loan, hasPayments, onSaved, onCancel }) {
       };
       if (loan) {
         body.version = loan.__v ?? 0;
-        body.interestTiming = form.interestTiming;
+        body.interestTiming = timing;
         const url = `/loans/${loan._id}`;
         if (!review) {
           setReview(await request(url + '/preview', { method: 'POST', body }));
@@ -85,20 +86,21 @@ export function LoanForm({ borrowers, loan, hasPayments, onSaved, onCancel }) {
               <select className="input" value={form.interestMethod} onChange={set('interestMethod')}><option value="monthly">Monthly</option><option value="daily">Daily</option></select>
             </Field>
           </>}
-          {interestChanged && !hasHistory && <Field label="Apply interest change">
-            <select className="input" value={form.interestTiming} onChange={set('interestTiming')}>
+          {showTiming && <Field label="Apply interest change">
+            <select className="input" value={timing} onChange={set('interestTiming')}>
               <option value="next">From the next billing period</option>
               <option value="original">Correct from the lending date</option>
             </select>
           </Field>}
-          {loan && <p className="text-sm text-slate-600 sm:col-span-2">{hasHistory
+          {loan && <p className="text-sm text-slate-600 sm:col-span-2">{!interestEdit?.canCorrectOriginal
             ? 'Existing billed amounts and payments are preserved. New interest terms start next period.'
-            : 'Correcting the date or principal recalculates the schedule from the lending date.'}</p>}
+            : 'Choose “Correct from the lending date” to recalculate the original bill and subsequent periods.'}</p>}
         </>}
         <div className="sm:col-span-2"><Field label="Notes"><textarea className="input" rows={2} maxLength={1000} value={form.notes} onChange={set('notes')} /></Field></div>
       </fieldset>
       {review && <section className="rounded-lg bg-brand-50 p-3 text-sm" aria-live="polite">
         <h2 className="mb-2 font-semibold">After saving</h2>
+        {review.firstInterestAfterPaise != null && <div>First billing period interest · {review.firstInterestBeforePaise != null && <>{inr(review.firstInterestBeforePaise)} → </>}{inr(review.firstInterestAfterPaise)}</div>}
         <div>Outstanding principal · {inr(review.outstandingPrincipalPaise)}</div>
         <div>Unpaid interest · {inr(review.unpaidInterestPaise)}</div>
         <div>Next unpaid due date · {fmtDate(review.nextDueDate)}</div>

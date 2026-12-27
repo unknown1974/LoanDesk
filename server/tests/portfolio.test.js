@@ -15,7 +15,7 @@ const { Loan } = await import('../src/modules/loans/loan.model.js');
 const { Payment } = await import('../src/modules/payments/payment.model.js');
 const { InterestPeriod } = await import('../src/modules/interest/interestPeriod.model.js');
 const { todayIST, addDays, addMonths } = await import('../src/utils/dates.js');
-const { rollLoan, periodValues } = await import('../src/modules/interest/interest.service.js');
+const { rollLoan, rollAllActiveLoans, periodValues } = await import('../src/modules/interest/interest.service.js');
 const { editLoan, planEdit } = await import('../src/modules/loans/loanEdit.js');
 const { Notification } = await import('../src/modules/notifications/notification.model.js');
 
@@ -64,6 +64,43 @@ before(async () => {
 after(async () => {
   mongoose.connection.readyState = 0;
   await new Promise((resolve) => server.close(resolve));
+});
+
+test('100 current loans need just one portfolio-scoped billing check', async (t) => {
+  const today = todayIST();
+  const loans = Array.from({ length: 100 }, () => ({
+    _id: id(), lenderId: lender._id, outstandingPrincipalPaise: 10000, status: 'active',
+  }));
+  query(t, Loan, 'find', () => loans);
+  let checks = 0;
+  query(t, InterestPeriod, 'find', (filter) => {
+    checks++;
+    assert.deepEqual(filter, {
+      lenderId: lender._id, loanId: { $in: loans.map(l => l._id) }, periodEnd: { $gt: today },
+    });
+    return loans.map(l => ({ lenderId: l.lenderId, loanId: l._id }));
+  });
+  assert.equal(await rollAllActiveLoans(today, { lenderId: lender._id }), 100);
+  assert.equal(checks, 1);
+});
+
+test('global billing advances a loan due today even if a different owner has a future period', async (t) => {
+  const today = new Date('2026-12-02T00:00:00Z');
+  const loan = new Loan({
+    lenderId: lender._id, status: 'active', startDate: addMonths(today, -1),
+    outstandingPrincipalPaise: 100000, monthlyRateBps: 200,
+  });
+  query(t, Loan, 'find', () => [loan]);
+  query(t, InterestPeriod, 'find', filter => filter.periodEnd
+    ? [{ lenderId: admin._id, loanId: loan._id }]
+    : [{ periodEnd: today }]);
+  query(t, InterestPeriod, 'findOne', () => ({ index: 0, periodEnd: today }));
+  const insert = t.mock.method(InterestPeriod, 'findOneAndUpdate', async (_, update) => update.$setOnInsert);
+  t.mock.method(loan, 'save', async () => loan);
+  await rollAllActiveLoans(today);
+  assert.equal(insert.mock.callCount(), 1);
+  assert.deepEqual(insert.mock.calls[0].arguments[0], { lenderId: lender._id, loanId: loan._id, index: 1 });
+  assert.deepEqual(loan.nextDueDate, today);
 });
 
 test('dashboard principal, collections and due dates follow the selected owner', async (t) => {
@@ -173,11 +210,13 @@ test('edit access, preview and stale-write checks follow the selected portfolio'
   });
   const url = '/loans/' + loan._id;
   const startDate = addDays(todayIST(), -40);
-  const body = { startDate, principalPaise: 300_000, fixedInterestPaise: 4500, interestTiming: 'original', version: 2 };
+  const body = { startDate, principalPaise: 300_000, fixedInterestPaise: 4500, version: 2 };
   for (const [who, prefix] of [[admin, managed], [lender, '']]) {
     const result = await request(who, prefix + url + '/preview', 'POST', body);
     assert.equal(result.status, 200);
     assert.equal(result.data.unpaidInterestPaise, 9000);
+    assert.equal(result.data.firstInterestBeforePaise, 2000);
+    assert.equal(result.data.firstInterestAfterPaise, 4500);
     assert.equal(result.data.nextDueDate, addMonths(startDate, 1).toISOString());
   }
   assert.equal(loan.originalPrincipalPaise, 100_000);
@@ -206,6 +245,37 @@ test('edit access, preview and stale-write checks follow the selected portfolio'
   assert.equal(insert.insertOne.document.method, 'fixed');
   assert.ok(lender._id.equals(cleared.mock.calls[0].arguments[0].userId));
   assert.equal(audit.mock.calls[0].arguments[0].actor, admin.email);
+});
+
+test('a pending change on an unpaid loan can be applied to the original bill', () => {
+  const startDate = new Date('2026-01-01');
+  const today = new Date('2026-01-05');
+  const loan = { _id: id(), borrowerId: id(), lenderId: lender._id, startDate, status: 'active',
+    originalPrincipalPaise: 100000, outstandingPrincipalPaise: 100000, monthlyRateBps: 200, interestMethod: 'monthly' };
+  const period = { ...periodValues(loan, 0, 100000), interestPaidPaise: 0 };
+  const scheduled = planEdit(loan, { fixedInterestPaise: 4500, interestTiming: 'next' }, [period], null, today);
+  assert.equal(scheduled.preview.firstInterestAfterPaise, 2000);
+  const saved = { ...loan, ...scheduled.after, rateHistory: scheduled.rateHistory };
+  const plan = (body) => planEdit(saved, body, [period], null, today);
+  assert.equal(plan({ notes: 'Updated' }).preview.unpaidInterestPaise, 2000);
+  assert.equal(plan({ fixedInterestPaise: 5500, interestTiming: 'next' }).rateHistory.length, 2);
+  const corrected = plan({ fixedInterestPaise: 4500, interestTiming: 'original' });
+  assert.equal(corrected.preview.firstInterestBeforePaise, 2000);
+  assert.equal(corrected.preview.firstInterestAfterPaise, 4500);
+  assert.equal(corrected.preview.unpaidInterestPaise, 4500);
+  assert.equal(corrected.rateHistory.length, 1);
+  assert.deepEqual(corrected.rateHistory[0].effectiveFrom, startDate);
+  const zero = plan({ monthlyRateBps: 0 });
+  assert.equal(zero.rows[0].method, 'monthly');
+  assert.equal(zero.preview.unpaidInterestPaise, 0);
+  assert.equal(zero.preview.nextDueDate, null);
+  assert.throws(() => planEdit(saved, { fixedInterestPaise: 0, interestTiming: 'original' },
+    [period], null, period.periodEnd), /next period/);
+});
+
+test('monthly ROI labels preserve zero, whole tens and fractional percentages', async () => {
+  const { bpsToPct } = await import('../../client/src/format.js');
+  assert.deepEqual([0, 250, 1000, 10000].map(bpsToPct), ['0%', '2.5%', '10%', '100%']);
 });
 
 test('edits preserve allocations, repayments and prior interest on a partially paid loan', () => {
@@ -280,6 +350,7 @@ test('loan creation defaults to today and ROI, or bills a backdated fixed amount
   assert.deepEqual(periods.map((p) => p.interestDuePaise), [75_050, 75_050]);
   const switched = await request(admin, path + '/' + loan._id + '/rate', 'PATCH', { monthlyRateBps: 100 });
   assert.equal(switched.status, 200);
+  assert.deepEqual(loan.rateHistory.at(-1).effectiveFrom, periods.at(-1).periodEnd);
   await rollLoan(loan, periods.at(-1).periodEnd);
   assert.deepEqual(periods.map((p) => p.interestDuePaise), [75_050, 75_050, 50_000]);
   assert.deepEqual(periods.map((p) => p.method), ['fixed', 'fixed', 'monthly']);

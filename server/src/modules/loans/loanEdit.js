@@ -18,6 +18,16 @@ function editableFields(loan) {
   };
 }
 
+export function interestEditOptions(loan, periods, hasPayments, today = todayIST()) {
+  const changes = (loan.rateHistory ?? []).slice(1);
+  const hasScheduledChange = changes.some(entry => entry.effectiveFrom > today);
+  const canCorrectOriginal = loan.status === 'active' && !hasPayments &&
+    loan.originalPrincipalPaise === loan.outstandingPrincipalPaise &&
+    !periods.some(p => p.interestPaidPaise > 0) &&
+    changes.every(entry => entry.effectiveFrom > today);
+  return { canCorrectOriginal, hasScheduledChange };
+}
+
 // Plan against the original snapshots. Payment allocations reference period IDs,
 // so a date correction moves those periods in place and preserves billed amounts.
 export function planEdit(loan, body, periods, firstPayment, today = todayIST()) {
@@ -41,27 +51,31 @@ export function planEdit(loan, body, periods, firstPayment, today = todayIST()) 
   const dateChanged = before.startDate.getTime() !== after.startDate.getTime();
   const principalChanged = before.originalPrincipalPaise !== after.originalPrincipalPaise;
   const borrowerChanged = before.borrowerId !== after.borrowerId;
-  const termsChanged = before.fixedInterestPaise !== after.fixedInterestPaise ||
+  const valuesChanged = before.fixedInterestPaise !== after.fixedInterestPaise ||
     before.monthlyRateBps !== after.monthlyRateBps || before.interestMethod !== after.interestMethod;
   const repaid = before.originalPrincipalPaise - loan.outstandingPrincipalPaise;
   const paid = Boolean(firstPayment || repaid || periods.some((p) => p.interestPaidPaise > 0));
   const history = loan.rateHistory ?? [];
   const closed = loan.status === 'closed';
   const protectedPeriods = closed || paid || history.length > 1;
-  const correctInterest = termsChanged && body.interestTiming === 'original';
+  const { canCorrectOriginal, hasScheduledChange } = interestEditOptions(loan, periods, paid, today);
+  const applyScheduledNow = hasScheduledChange && body.interestTiming === 'original';
+  const termsChanged = valuesChanged || applyScheduledNow;
+  const correctInterest = termsChanged && (body.interestTiming === 'original' ||
+    (body.interestTiming == null && canCorrectOriginal));
 
   if (closed && (principalChanged || borrowerChanged || termsChanged)) {
     throw new HttpError(400, 'Only the lending date and notes can be edited on a closed loan');
   }
   if (borrowerChanged && paid) throw new HttpError(400, 'The borrower must match the recorded payments');
-  if (protectedPeriods && correctInterest) throw new HttpError(400, 'Interest changes must start next period after a payment or rate change');
-  if (dateChanged && (firstPayment?.paymentDate < after.startDate || history[1]?.effectiveFrom < after.startDate)) {
+  if (!canCorrectOriginal && correctInterest) throw new HttpError(400, 'Interest changes must start next period after a payment or an effective rate change');
+  if (dateChanged && (firstPayment?.paymentDate < after.startDate || (!correctInterest && history[1]?.effectiveFrom < after.startDate))) {
     throw new HttpError(400, 'The lending date must be on or before the first payment and interest change');
   }
   if (after.originalPrincipalPaise < repaid) throw new HttpError(400, 'Principal cannot be less than the amount already repaid');
 
   const outstanding = after.originalPrincipalPaise - repaid;
-  const rebuild = !protectedPeriods && (dateChanged || principalChanged || correctInterest);
+  const rebuild = correctInterest || (!protectedPeriods && (dateChanged || principalChanged));
   const billing = { ...loan, ...(correctInterest ? after : before), startDate: after.startDate };
   const rows = rebuild ? [] : periods.map((p) => dateChanged ? { ...p, ...periodBounds(after.startDate, p.index) } : p);
   if (dateChanged && rows.at(-1)?.periodStart > today) {
@@ -77,6 +91,8 @@ export function planEdit(loan, body, periods, firstPayment, today = todayIST()) 
   const preview = {
     reviewedOn: today.toISOString().slice(0, 10),
     periodCount: rows.length, outstandingPrincipalPaise: outstanding,
+    firstInterestBeforePaise: periods[0]?.interestDuePaise ?? null,
+    firstInterestAfterPaise: rows[0]?.interestDuePaise ?? null,
     unpaidInterestPaise: unpaid.reduce((sum, p) => sum + p.interestDuePaise - p.interestPaidPaise, 0),
     nextDueDate: unpaid[0]?.periodEnd ?? null,
     interestFrom: termsChanged ? (correctInterest ? after.startDate : rows.at(-1)?.periodEnd) : null,
@@ -87,7 +103,7 @@ export function planEdit(loan, body, periods, firstPayment, today = todayIST()) 
     rateHistory.push({ fixedInterestPaise: before.fixedInterestPaise, rateBps: before.monthlyRateBps,
       method: before.interestMethod, effectiveFrom: after.startDate });
   }
-  if (dateChanged && rateHistory.length) {
+  if (dateChanged && rateHistory.length && !correctInterest) {
     rateHistory[0].effectiveFrom = after.startDate;
     for (const entry of rateHistory.slice(1)) {
       const boundary = periods.findIndex((p) => p.periodEnd.getTime() === entry.effectiveFrom.getTime());
@@ -98,7 +114,13 @@ export function planEdit(loan, body, periods, firstPayment, today = todayIST()) 
     const entry = { fixedInterestPaise: after.fixedInterestPaise, rateBps: after.monthlyRateBps,
       method: after.interestMethod, effectiveFrom: preview.interestFrom };
     if (correctInterest) rateHistory.splice(0, rateHistory.length, entry);
-    else rateHistory.push(entry);
+    else {
+      // Multiple edits before the same boundary replace the pending terms.
+      const last = rateHistory.at(-1);
+      if (rateHistory.length > 1 && last.effectiveFrom?.getTime() === entry.effectiveFrom?.getTime()) {
+        rateHistory[rateHistory.length - 1] = entry;
+      } else rateHistory.push(entry);
+    }
   }
   return { before, after, rows, preview, rateHistory, rebuild, dateChanged, borrowerChanged, termsChanged };
 }

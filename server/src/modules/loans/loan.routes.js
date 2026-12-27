@@ -5,7 +5,7 @@ import { Borrower } from '../borrowers/borrower.model.js';
 import { InterestPeriod } from '../interest/interestPeriod.model.js';
 import { Payment } from '../payments/payment.model.js';
 import { rollLoan, rollCurrentLoan } from '../interest/interest.service.js';
-import { editLoan } from './loanEdit.js';
+import { editLoan, interestEditOptions } from './loanEdit.js';
 import { loanWrite } from '../../config/database.js';
 import { validate } from '../../middleware/validate.js';
 import { asyncHandler, HttpError } from '../../utils/httpError.js';
@@ -118,6 +118,7 @@ router.get(
     const [withSums] = await withUnpaid([loan.toObject()], scopeFilter(req));
     res.json({
       loan: withSums,
+      interestEdit: interestEditOptions(loan, periods, payments.length > 0),
       borrower,
       periods,
       payments: payments.map((p) => ({ ...p, reversed: reversed.has(String(p._id)) })),
@@ -134,9 +135,19 @@ router.patch(
     if (!loan) throw new HttpError(404, 'Loan not found');
     if (loan.status !== 'active') throw new HttpError(400, 'Loan is closed');
     await rollLoan(loan); // bring periods up to date at the OLD rate first
+    const lastPeriod = await InterestPeriod.findOne({ loanId: loan._id, lenderId: loan.lenderId }).sort({ index: -1 });
+    if (!loan.rateHistory.length) {
+      loan.rateHistory.push({ rateBps: loan.monthlyRateBps, fixedInterestPaise: loan.fixedInterestPaise,
+        method: loan.interestMethod, effectiveFrom: loan.startDate });
+    }
     loan.fixedInterestPaise = undefined;
     loan.monthlyRateBps = req.body.monthlyRateBps;
-    loan.rateHistory.push({ rateBps: req.body.monthlyRateBps, effectiveFrom: todayIST() });
+    const effectiveFrom = lastPeriod.periodEnd;
+    const lastChange = loan.rateHistory.at(-1);
+    if (loan.rateHistory.length > 1 && lastChange.effectiveFrom?.getTime() === effectiveFrom.getTime()) {
+      loan.rateHistory.pop();
+    }
+    loan.rateHistory.push({ rateBps: req.body.monthlyRateBps, method: loan.interestMethod, effectiveFrom });
     await loan.save();
     await audit(req, 'change_rate', 'loan', loan._id, { rateBps: req.body.monthlyRateBps });
     return loan;

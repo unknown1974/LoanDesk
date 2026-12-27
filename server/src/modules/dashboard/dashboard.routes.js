@@ -31,7 +31,9 @@ router.get(
       Loan.find({ status: 'active', ...scope }).select('borrowerId outstandingPrincipalPaise')
         .populate({ path: 'borrowerId', select: 'name', match: scope }).lean(),
       Payment.find(scope).select('type reversedType amountPaise paymentDate').lean(),
-      InterestPeriod.find({ ...scope, status: { $ne: 'paid' } }).sort({ periodEnd: 1, _id: 1 }).lean(),
+      InterestPeriod.find({ ...scope, status: { $ne: 'paid' } })
+        .select('loanId periodEnd interestDuePaise interestPaidPaise status')
+        .sort({ periodEnd: 1, _id: 1 }).lean(),
     ]);
 
     const loanMap = new Map(activeLoans.map((loan) => [String(loan._id), loan]));
