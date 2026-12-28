@@ -66,12 +66,14 @@ export default function Dashboard() {
         }}>
         <ArrowDown size={16} />View due dates{data.overdue.length > 0 && <span className="rounded-full bg-red-100 px-2 py-1 text-xs text-red-800">{data.overdue.length} overdue</span>}
       </button>
-      <div className="grid gap-3 md:grid-cols-3 xl:gap-5">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 xl:gap-5">
         <Metric index={0} icon={Wallet} iconColor="bg-white/20" label="Outstanding principal" amount={data.outstandingPrincipalPaise}
           detail={data.activeLoans + (data.activeLoans === 1 ? ' active loan' : ' active loans')} />
         <Metric index={1} icon={ChartNoAxesCombined} iconColor="bg-teal-50 text-teal-700" label="Interest collected this month" amount={data.interestCollectedThisMonthPaise}
           detail={inr(data.interestCollectedAllTimePaise) + ' collected to date'} />
-        <Metric index={2} icon={ArrowDownLeft} iconColor="bg-violet-50 text-violet-700" label="Principal repaid" amount={data.principalCollectedThisMonthPaise} detail="Collected this month" />
+        <Metric index={2} icon={CalendarClock} iconColor="bg-amber-50 text-amber-700" label="Interest due this month" amount={data.interestDueThisMonthPaise}
+          detail={data.unpaidBillsThisMonth === 0 ? 'No unpaid bills' : data.unpaidBillsThisMonth + (data.unpaidBillsThisMonth === 1 ? ' unpaid bill' : ' unpaid bills')} />
+        <Metric index={3} icon={ArrowDownLeft} iconColor="bg-violet-50 text-violet-700" label="Principal repaid" amount={data.principalCollectedThisMonthPaise} detail="Collected this month" />
       </div>
       <div className="mt-5 grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(270px,30%)]">
         <InterestBreakdown groups={groups} />

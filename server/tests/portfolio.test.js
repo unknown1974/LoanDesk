@@ -131,11 +131,43 @@ test('dashboard principal, collections and due dates follow the selected owner',
     assert.equal(status, 200);
     assert.equal(data.outstandingPrincipalPaise, row.principal);
     assert.equal(data.interestCollectedThisMonthPaise, row.interest);
+    const dueInCurrentMonth = addDays(todayIST(), row.days).getUTCMonth() === todayIST().getUTCMonth();
+    assert.equal(data.interestDueThisMonthPaise, dueInCurrentMonth ? row.interest : 0);
+    assert.equal(data.unpaidBillsThisMonth, dueInCurrentMonth ? 1 : 0);
     assert.equal(data.upcoming.length, row.days <= 7 ? 1 : 0);
     const due = data.upcoming[0] || data.later[0];
     assert.equal(due.borrower, row.name);
     assert.equal(due.dueDate, addDays(todayIST(), row.days).toISOString());
   }
+});
+
+test('monthly interest due follows the Indian calendar and counts only remaining balances', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-31T18:31:00Z') }); // 1 Jan in India
+  users(t);
+  const loanId = id();
+  query(t, Loan, 'find', (_, q) => q.mongooseOptions().lean
+    ? [{ _id: loanId, borrowerId: { name: 'Borrower' }, outstandingPrincipalPaise: 1000000 }] : []);
+  query(t, Payment, 'find', () => []);
+  const bills = [
+    ['2026-12-31', 60000, 0, 'open'],
+    ['2027-01-01', 100000, 40000, 'partial'],
+    ['2027-01-16', 75000, 75000, 'paid'],
+    ['2027-01-31', 120000, 0, 'open'],
+    ['2027-02-01', 80000, 0, 'open'],
+  ];
+  query(t, InterestPeriod, 'find', (filter) => bills
+    .filter(([, , , status]) => status !== filter.status.$ne)
+    .map(([due, interestDuePaise, interestPaidPaise, status]) => ({
+      _id: id(), loanId, periodEnd: new Date(due), interestDuePaise, interestPaidPaise, status,
+    })));
+  const dashboard = async () => {
+    const response = await request(lender, '/dashboard');
+    assert.equal(response.status, 200);
+    return [response.data.interestDueThisMonthPaise, response.data.unpaidBillsThisMonth];
+  };
+  assert.deepEqual(await dashboard(), [180000, 2]);
+  bills.splice(1, 3);
+  assert.deepEqual(await dashboard(), [0, 0]);
 });
 
 test('creating borrowers assigns the selected owner and records the signed-in actor', async (t) => {
