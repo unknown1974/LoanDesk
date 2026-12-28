@@ -5,7 +5,7 @@ import { InterestPeriod } from '../interest/interestPeriod.model.js';
 import { rollAllActiveLoans } from '../interest/interest.service.js';
 import { asyncHandler } from '../../utils/httpError.js';
 import { scopeFilter } from '../../middleware/auth.js';
-import { addDays, addMonths, todayIST } from '../../utils/dates.js';
+import { addDays, monthBounds, todayIST } from '../../utils/dates.js';
 
 const router = Router();
 
@@ -25,8 +25,7 @@ router.get(
     const today = todayIST();
     const scope = scopeFilter(req);
     await rollAllActiveLoans(today, scope);
-    const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
-    const nextMonthStart = addMonths(monthStart, 1);
+    const { monthStart, nextMonthStart } = monthBounds(today);
 
     const [activeLoans, payments, periods] = await Promise.all([
       Loan.find({ status: 'active', ...scope }).select('borrowerId outstandingPrincipalPaise')

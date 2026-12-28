@@ -23,6 +23,11 @@ export function addDays(date, days) {
   return new Date(date.getTime() + days * 86400000);
 }
 
+export function monthBounds(date) {
+  const monthStart = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1));
+  return { monthStart, nextMonthStart: addMonths(monthStart, 1) };
+}
+
 export function daysBetween(a, b) {
   return Math.round((startOfDayUTC(b) - startOfDayUTC(a)) / 86400000);
 }

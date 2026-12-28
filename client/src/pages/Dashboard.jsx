@@ -1,18 +1,20 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowDown, ChartNoAxesCombined, Plus, Users, Wallet, ArrowDownLeft, CalendarClock } from 'lucide-react';
+import { ArrowDown, ChartNoAxesCombined, Plus, Users, Wallet, ArrowDownLeft, ArrowUpRight, CalendarClock } from 'lucide-react';
 import { usePortfolio } from '../components/PortfolioLayout.jsx';
 import { inr, fmtDate, todayInputValue, isoDate } from '../format.js';
 import { ErrorMsg, Loading, PageTitle, Table, Badge, useLoad } from '../components/ui.jsx';
 
-function Metric({ icon: Icon, label, amount, detail, index, iconColor }) {
-  return <div className={'metric card ' + (!index ? 'highlight' : '')} style={{ '--i': index }}>
+function Metric({ to, icon: Icon, label, amount, detail, index, iconColor }) {
+  return <Link to={to} aria-label={`View report: ${label}`}
+    className={'metric card block transition-shadow hover:shadow-md hover:ring-1 hover:ring-blue-300 ' + (!index ? 'highlight' : '')} style={{ '--i': index }}>
     <div className="flex items-center gap-3 text-sm font-medium">
       <div className={'grid size-9 place-content-center rounded-xl ' + iconColor}><Icon size={19} /></div>{label}
+      <ArrowUpRight aria-hidden="true" size={16} className="ml-auto opacity-65" />
     </div>
     <div className="amount mt-4 sm:text-[26px]">{inr(amount)}</div>
     <div className={'mt-1.5 text-sm ' + (index ? 'text-slate-500' : 'text-blue-50')}>{detail}</div>
-  </div>;
+  </Link>;
 }
 
 function InterestBreakdown({ groups }) {
@@ -67,13 +69,13 @@ export default function Dashboard() {
         <ArrowDown size={16} />View due dates{data.overdue.length > 0 && <span className="rounded-full bg-red-100 px-2 py-1 text-xs text-red-800">{data.overdue.length} overdue</span>}
       </button>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 xl:gap-5">
-        <Metric index={0} icon={Wallet} iconColor="bg-white/20" label="Outstanding principal" amount={data.outstandingPrincipalPaise}
+        <Metric to={path('/reports/outstanding')} index={0} icon={Wallet} iconColor="bg-white/20" label="Outstanding principal" amount={data.outstandingPrincipalPaise}
           detail={data.activeLoans + (data.activeLoans === 1 ? ' active loan' : ' active loans')} />
-        <Metric index={1} icon={ChartNoAxesCombined} iconColor="bg-teal-50 text-teal-700" label="Interest collected this month" amount={data.interestCollectedThisMonthPaise}
+        <Metric to={path('/reports/interest-collected')} index={1} icon={ChartNoAxesCombined} iconColor="bg-teal-50 text-teal-700" label="Interest collected this month" amount={data.interestCollectedThisMonthPaise}
           detail={inr(data.interestCollectedAllTimePaise) + ' collected to date'} />
-        <Metric index={2} icon={CalendarClock} iconColor="bg-amber-50 text-amber-700" label="Interest due this month" amount={data.interestDueThisMonthPaise}
+        <Metric to={path('/reports/interest-due')} index={2} icon={CalendarClock} iconColor="bg-amber-50 text-amber-700" label="Interest due this month" amount={data.interestDueThisMonthPaise}
           detail={data.unpaidBillsThisMonth === 0 ? 'No unpaid bills' : data.unpaidBillsThisMonth + (data.unpaidBillsThisMonth === 1 ? ' unpaid bill' : ' unpaid bills')} />
-        <Metric index={3} icon={ArrowDownLeft} iconColor="bg-violet-50 text-violet-700" label="Principal repaid" amount={data.principalCollectedThisMonthPaise} detail="Collected this month" />
+        <Metric to={path('/reports/principal-repaid')} index={3} icon={ArrowDownLeft} iconColor="bg-violet-50 text-violet-700" label="Principal repaid" amount={data.principalCollectedThisMonthPaise} detail="Collected this month" />
       </div>
       <div className="mt-5 grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(270px,30%)]">
         <InterestBreakdown groups={groups} />

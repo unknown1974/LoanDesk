@@ -3,8 +3,10 @@ import { Loan } from '../loans/loan.model.js';
 import { Borrower } from '../borrowers/borrower.model.js';
 import { Payment } from '../payments/payment.model.js';
 import { InterestPeriod } from '../interest/interestPeriod.model.js';
+import { rollAllActiveLoans } from '../interest/interest.service.js';
 import { asyncHandler, HttpError } from '../../utils/httpError.js';
 import { scopeFilter } from '../../middleware/auth.js';
+import { monthBounds, todayIST } from '../../utils/dates.js';
 
 const router = Router();
 
@@ -33,7 +35,10 @@ router.get(
 router.get(
   '/outstanding',
   asyncHandler(async (req, res) => {
-    const loans = await Loan.find({ status: 'active', ...scopeFilter(req) }).populate({ path: 'borrowerId', select: 'name phone', match: scopeFilter(req) }).lean();
+    const scope = scopeFilter(req);
+    await rollAllActiveLoans(todayIST(), scope);
+    const loans = await Loan.find({ status: 'active', ...scope }).sort({ startDate: -1, _id: 1 })
+      .populate({ path: 'borrowerId', select: 'name', match: scope }).lean();
     const sums = await InterestPeriod.aggregate([
       { $match: { status: { $ne: 'paid' }, ...scopeFilter(req) } },
       { $group: { _id: '$loanId', unpaid: { $sum: { $subtract: ['$interestDuePaise', '$interestPaidPaise'] } } } },
@@ -42,6 +47,8 @@ router.get(
     const rows = loans.map((l) => ({
       loanId: l._id,
       borrower: l.borrowerId?.name,
+      startDate: l.startDate,
+      originalPrincipalPaise: l.originalPrincipalPaise,
       principalPaise: l.outstandingPrincipalPaise,
       monthlyRateBps: l.monthlyRateBps,
       fixedInterestPaise: l.fixedInterestPaise,
@@ -55,6 +62,48 @@ router.get(
     });
   })
 );
+
+function reportLoan(scope, activeOnly = false) {
+  return {
+    path: 'loanId', select: 'borrowerId startDate', match: activeOnly ? { ...scope, status: 'active' } : scope,
+    populate: { path: 'borrowerId', select: 'name', match: scope },
+  };
+}
+
+router.get('/payments', asyncHandler(async (req, res) => {
+  const type = req.query.type;
+  if (!['interest', 'principal'].includes(type)) throw new HttpError(400, 'Choose interest or principal payments');
+  const scope = scopeFilter(req);
+  const today = todayIST();
+  const { monthStart } = monthBounds(today);
+  const payments = await Payment.find({ ...scope, paymentDate: { $gte: monthStart, $lte: today },
+    $or: [{ type }, { type: 'reversal', reversedType: type }] })
+    .select('loanId paymentDate type amountPaise method reference').populate(reportLoan(scope))
+    .sort({ paymentDate: -1, createdAt: -1, _id: -1 }).lean();
+  const rows = payments.map(p => ({
+    paymentId: p._id, loanId: p.loanId?._id, borrower: p.loanId?.borrowerId?.name,
+    startDate: p.loanId?.startDate, paymentDate: p.paymentDate, type: p.type,
+    method: p.type === 'reversal' ? null : p.method, reference: p.reference,
+    amountPaise: p.type === 'reversal' ? -p.amountPaise : p.amountPaise,
+  }));
+  res.json({ monthStart, rows, totalPaise: rows.reduce((sum, row) => sum + row.amountPaise, 0) });
+}));
+
+router.get('/interest-due', asyncHandler(async (req, res) => {
+  const scope = scopeFilter(req);
+  const today = todayIST();
+  const { monthStart, nextMonthStart } = monthBounds(today);
+  await rollAllActiveLoans(today, scope);
+  const periods = await InterestPeriod.find({ ...scope, periodEnd: { $gte: monthStart, $lt: nextMonthStart }, status: { $ne: 'paid' } })
+    .select('loanId periodStart periodEnd interestDuePaise interestPaidPaise')
+    .populate(reportLoan(scope, true)).sort({ periodEnd: 1, _id: 1 }).lean();
+  const rows = periods.filter(p => p.loanId && p.interestDuePaise > p.interestPaidPaise).map(p => ({
+    periodId: p._id, loanId: p.loanId._id, borrower: p.loanId.borrowerId?.name,
+    periodStart: p.periodStart, dueDate: p.periodEnd, billedPaise: p.interestDuePaise,
+    paidPaise: p.interestPaidPaise, owingPaise: p.interestDuePaise - p.interestPaidPaise,
+  }));
+  res.json({ monthStart, rows, totalPaise: rows.reduce((sum, row) => sum + row.owingPaise, 0) });
+}));
 
 router.get(
   '/statement/:borrowerId',

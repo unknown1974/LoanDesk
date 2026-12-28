@@ -170,6 +170,69 @@ test('monthly interest due follows the Indian calendar and counts only remaining
   assert.deepEqual(await dashboard(), [0, 0]);
 });
 
+test('dashboard reports itemize the selected lender’s loans, monthly payments and unpaid bills', async (t) => {
+  users(t);
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-28T12:00:00Z') });
+  const day = value => new Date(value + 'T00:00:00Z');
+  const loan = { _id: id(), borrowerId: { name: 'Report borrower' }, startDate: day('2026-10-19'),
+    originalPrincipalPaise: 200000, outstandingPrincipalPaise: 180000 };
+  const sameOwner = owner => assert.equal(String(owner), String(lender._id));
+  function checkJoin(q) {
+    const join = q.mongooseOptions().populate.loanId;
+    sameOwner(join.match.lenderId);
+    sameOwner(join.populate[0].match.lenderId);
+    return join.match;
+  }
+  query(t, Loan, 'find', (filter, q) => {
+    sameOwner(filter.lenderId);
+    assert.equal(filter.status, 'active');
+    if (!q.mongooseOptions().lean) return [];
+    sameOwner(q.mongooseOptions().populate.borrowerId.match.lenderId);
+    return [loan];
+  });
+  t.mock.method(InterestPeriod, 'aggregate', async () => []);
+  query(t, InterestPeriod, 'find', (filter, q) => {
+    sameOwner(filter.lenderId);
+    assert.equal(checkJoin(q).status, 'active');
+    assert.deepEqual(filter.periodEnd, { $gte: day('2026-12-01'), $lt: day('2027-01-01') });
+    assert.equal(filter.status.$ne, 'paid');
+    return [{ _id: id(), loanId: loan, periodStart: day('2026-11-19'), periodEnd: day('2026-12-19'),
+      interestDuePaise: 7000, interestPaidPaise: 2000 }];
+  });
+  query(t, Payment, 'find', (filter, q) => {
+    sameOwner(filter.lenderId);
+    assert.equal(checkJoin(q).status, undefined); // Collections also include loans since closed.
+    assert.deepEqual(filter.paymentDate, { $gte: day('2026-12-01'), $lte: day('2026-12-28') });
+    const type = filter.$or[0].type;
+    assert.deepEqual(filter.$or[1], { type: 'reversal', reversedType: type });
+    const payment = { _id: id(), loanId: loan, type, amountPaise: 3000, paymentDate: day('2026-12-01'), method: 'upi' };
+    return [payment, { ...payment, _id: id(), type: 'reversal', amountPaise: 1000 }];
+  });
+  for (const [who, prefix] of [[lender, ''], [admin, managed]]) {
+    const report = async name => {
+      const result = await request(who, prefix + '/reports/' + name);
+      assert.equal(result.status, 200, JSON.stringify(result.data));
+      return result.data;
+    };
+    const principal = await report('outstanding');
+    assert.equal(principal.rows[0].startDate, loan.startDate.toISOString());
+    assert.equal(principal.rows[0].originalPrincipalPaise, 200000);
+    assert.equal(principal.totalPrincipalPaise, 180000);
+    const due = await report('interest-due');
+    assert.equal(due.rows[0].borrower, 'Report borrower');
+    assert.deepEqual([due.rows[0].billedPaise, due.rows[0].paidPaise, due.totalPaise], [7000, 2000, 5000]);
+    for (const type of ['interest', 'principal']) {
+      const payments = await report('payments?type=' + type);
+      assert.deepEqual(payments.rows.map(p => [p.borrower, p.amountPaise, p.method]),
+        [['Report borrower', 3000, 'upi'], ['Report borrower', -1000, null]]);
+      assert.equal(payments.totalPaise, 2000);
+    }
+  }
+  assert.equal((await request(lender, '/reports/payments?type=other')).status, 400);
+  assert.equal((await request(borrower, '/reports/interest-due')).status, 403);
+  assert.equal((await request(lender, managed + '/reports/payments?type=interest')).status, 403);
+});
+
 test('creating borrowers assigns the selected owner and records the signed-in actor', async (t) => {
   users(t);
   t.mock.method(Borrower, 'create', async (doc) => ({ _id: id(), ...doc }));

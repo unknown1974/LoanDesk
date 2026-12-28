@@ -33,7 +33,7 @@ const lendingPages = (
     <Route path="loans" element={<Loans />} />
     <Route path="loans/:id" element={<LoanDetail />} />
     <Route path="calculator" element={<Calculator />} />
-    <Route path="reports" element={<Reports />} />
+    <Route path="reports/:view?" element={<Reports />} />
   </>
 );
 

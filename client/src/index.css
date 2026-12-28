@@ -35,8 +35,8 @@
   }
   .amount { @apply text-[23px] font-bold leading-tight tracking-tight tabular-nums; }
   .tabs { @apply flex w-fit flex-wrap gap-1 rounded-xl bg-slate-200/70 p-1; }
-  .tabs button { @apply min-h-10 rounded-lg px-3 text-sm font-medium text-slate-600 transition hover:text-brand-700; }
-  .tabs button[aria-pressed=true] { @apply bg-white font-semibold text-brand-700 shadow-sm; }
+  .tabs button, .tabs a { @apply inline-flex min-h-10 items-center justify-center rounded-lg px-3 text-sm font-medium text-slate-600 transition hover:text-brand-700; }
+  .tabs button[aria-pressed=true], .tabs a[aria-current=page] { @apply bg-white font-semibold text-brand-700 shadow-sm; }
   .th { @apply px-4 py-3 text-left text-xs font-semibold text-slate-600; }
   .td { @apply px-4 py-4 text-sm tabular-nums; }
   .records tbody tr { @apply transition-colors hover:bg-blue-50/50; }
