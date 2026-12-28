@@ -4,17 +4,19 @@ import { usePortfolio } from '../components/PortfolioLayout.jsx';
 import { inr, fmtDate, isoDate, monthlyInterestLabel, toPaise, pctToBps, todayInputValue } from '../format.js';
 import { ErrorMsg, Field, Loading, PageTitle, Table, Badge, useLoad } from '../components/ui.jsx';
 
-export function LoanForm({ borrowers, loan, hasPayments, interestEdit, onSaved, onCancel }) {
+export function LoanForm({ borrowers, loan, hasPayments, interestEdit, period, reconcile, onSaved, onCancel }) {
   const { request, path } = usePortfolio();
   const nav = useNavigate();
+  const initialRate = period ? period.rateBps : loan?.monthlyRateBps;
+  const initialFixed = period ? (period.method === 'fixed' ? period.interestDuePaise : null) : loan?.fixedInterestPaise;
   const [form, setForm] = useState(() => ({
     borrowerId: loan?.borrowerId ?? '',
     principal: loan ? String(loan.originalPrincipalPaise / 100) : '',
-    ratePct: loan?.monthlyRateBps != null ? String(loan.monthlyRateBps / 100) : '',
-    fixedInterest: loan?.fixedInterestPaise != null ? String(loan.fixedInterestPaise / 100) : '',
-    interestMethod: loan?.interestMethod ?? 'monthly',
+    ratePct: initialRate != null ? String(initialRate / 100) : '',
+    fixedInterest: initialFixed != null ? String(initialFixed / 100) : '',
+    interestMethod: (period ? period.method : loan?.interestMethod) === 'daily' ? 'daily' : 'monthly',
     startDate: loan ? isoDate(loan.startDate) : null,
-    interestTiming: '',
+    interestTiming: reconcile ? 'unpaid' : '',
     notes: loan?.notes ?? '',
   }));
   const fixed = form.fixedInterest !== '';
@@ -29,22 +31,22 @@ export function LoanForm({ borrowers, loan, hasPayments, interestEdit, onSaved, 
     : { monthlyRateBps: pctToBps(form.ratePct), interestMethod: form.interestMethod };
   const interestChanged = loan && (terms.fixedInterestPaise !== loan.fixedInterestPaise ||
     terms.monthlyRateBps !== loan.monthlyRateBps || (!fixed && terms.interestMethod !== loan.interestMethod));
-  const showTiming = interestEdit?.canCorrectOriginal && (interestChanged || interestEdit.hasScheduledChange);
-  const timing = showTiming ? form.interestTiming || (interestChanged ? 'original' : 'next') : 'next';
+  const showTiming = !period && interestEdit?.editableCount > 0 && (interestChanged || interestEdit.differingCount > 0);
+  const timing = showTiming ? form.interestTiming || (interestChanged ? 'unpaid' : 'next') : 'next';
   const submit = async (e) => {
     e.preventDefault(); setError('');
     if (busy) return;
     setBusy(true);
     const formElement = e.currentTarget;
     try {
-      const body = {
+      const body = period ? { periodId: period._id, ...terms } : {
         startDate: form.startDate || undefined,
         notes: form.notes,
         ...(!closed && { borrowerId: form.borrowerId, principalPaise: toPaise(form.principal), ...terms }),
       };
       if (loan) {
         body.version = loan.__v ?? 0;
-        body.interestTiming = timing;
+        if (!period) body.interestTiming = timing;
         const url = `/loans/${loan._id}`;
         if (!review) {
           setReview(await request(url + '/preview', { method: 'POST', body }));
@@ -64,7 +66,7 @@ export function LoanForm({ borrowers, loan, hasPayments, interestEdit, onSaved, 
       <ErrorMsg>{error}</ErrorMsg>
       {closed && <p className="text-sm text-slate-600">This loan is closed. You can correct the lending date and notes.</p>}
       <fieldset disabled={busy || Boolean(review)} className="grid gap-3 sm:grid-cols-2">
-        {!closed && <>
+        {!closed && !period && <>
           <Field label="Borrower" hint={hasPayments ? 'Linked to recorded payments.' : undefined}>
             <select className="input" required disabled={hasPayments} value={form.borrowerId} onChange={set('borrowerId')}>
               <option value="">Select…</option>
@@ -73,11 +75,11 @@ export function LoanForm({ borrowers, loan, hasPayments, interestEdit, onSaved, 
           </Field>
           <Field label={loan ? 'Original principal (₹)' : 'Principal (₹)'}><input className="input" required type="number" min="0.01" step="0.01" value={form.principal} onChange={set('principal')} /></Field>
         </>}
-        <Field label={loan ? 'Lending date' : 'Lending date (optional)'} hint={loan ? 'Monthly due dates follow this date.' : 'Defaults to today in India. Monthly due dates follow the day you lent the money.'}>
+        {!period && <Field label={loan ? 'Lending date' : 'Lending date (optional)'} hint={loan ? 'Monthly due dates follow this date.' : 'Defaults to today in India. Monthly due dates follow the day you lent the money.'}>
           <input className="input" type="date" required={Boolean(loan)} max={today} value={form.startDate ?? today} onChange={set('startDate')} />
-        </Field>
+        </Field>}
         {!closed && <>
-          <Field label="Fixed monthly interest (₹, optional)" hint="Leave blank to use ROI. An entered amount repeats each month, even after partial principal repayments.">
+          <Field label="Fixed monthly interest (₹, optional)" hint={period ? 'Leave blank to use ROI for this month.' : 'Leave blank to use ROI. An entered amount repeats each month, even after partial principal repayments.'}>
             <input className="input" type="number" min="0" step="0.01" placeholder="Use monthly ROI" value={form.fixedInterest} onChange={set('fixedInterest')} />
           </Field>
           {!fixed && <>
@@ -89,18 +91,18 @@ export function LoanForm({ borrowers, loan, hasPayments, interestEdit, onSaved, 
           {showTiming && <Field label="Apply interest change">
             <select className="input" value={timing} onChange={set('interestTiming')}>
               <option value="next">From the next billing period</option>
-              <option value="original">Correct from the lending date</option>
+              <option value="unpaid">Unpaid months and future periods</option>
             </select>
           </Field>}
-          {loan && <p className="text-sm text-slate-600 sm:col-span-2">{!interestEdit?.canCorrectOriginal
-            ? 'Existing billed amounts and payments are preserved. New interest terms start next period.'
-            : 'Choose “Correct from the lending date” to recalculate the original bill and subsequent periods.'}</p>}
+          {loan && <p className="text-sm text-slate-600 sm:col-span-2">{period ? 'This edit applies only to the selected month.'
+            : 'A month locks when an interest payment is recorded against it, including a partial payment.'}</p>}
         </>}
-        <div className="sm:col-span-2"><Field label="Notes"><textarea className="input" rows={2} maxLength={1000} value={form.notes} onChange={set('notes')} /></Field></div>
+        {!period && <div className="sm:col-span-2"><Field label="Notes"><textarea className="input" rows={2} maxLength={1000} value={form.notes} onChange={set('notes')} /></Field></div>}
       </fieldset>
       {review && <section className="rounded-lg bg-brand-50 p-3 text-sm" aria-live="polite">
         <h2 className="mb-2 font-semibold">After saving</h2>
-        {review.firstInterestAfterPaise != null && <div>First billing period interest · {review.firstInterestBeforePaise != null && <>{inr(review.firstInterestBeforePaise)} → </>}{inr(review.firstInterestAfterPaise)}</div>}
+        {review.periodChanges?.map(p => <div key={p.index}>Due {fmtDate(p.periodEnd)} · {inr(p.beforePaise)} → {inr(p.afterPaise)}</div>)}
+        {!review.periodChanges?.length && !period && review.firstInterestAfterPaise != null && <div>First billing period interest · {inr(review.firstInterestAfterPaise)}</div>}
         <div>Outstanding principal · {inr(review.outstandingPrincipalPaise)}</div>
         <div>Unpaid interest · {inr(review.unpaidInterestPaise)}</div>
         <div>Next unpaid due date · {fmtDate(review.nextDueDate)}</div>

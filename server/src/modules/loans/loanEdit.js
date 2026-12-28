@@ -9,6 +9,7 @@ import { AuditLog } from '../auditLog.js';
 import { scopeFilter } from '../../middleware/auth.js';
 import { todayIST } from '../../utils/dates.js';
 import { HttpError } from '../../utils/httpError.js';
+import { canEditPeriod, revisedPeriod, historyFromBills } from './periodCorrections.js';
 
 function editableFields(loan) {
   return {
@@ -25,7 +26,9 @@ export function interestEditOptions(loan, periods, hasPayments, today = todayIST
     loan.originalPrincipalPaise === loan.outstandingPrincipalPaise &&
     !periods.some(p => p.interestPaidPaise > 0) &&
     changes.every(entry => entry.effectiveFrom > today);
-  return { canCorrectOriginal, hasScheduledChange };
+  const editable = loan.status === 'active' ? periods.filter(canEditPeriod) : [];
+  return { canCorrectOriginal, hasScheduledChange, editableCount: editable.length,
+    differingCount: editable.filter(p => revisedPeriod(p, loan) !== p).length };
 }
 
 // Plan against the original snapshots. Payment allocations reference period IDs,
@@ -60,11 +63,14 @@ export function planEdit(loan, body, periods, firstPayment, today = todayIST()) 
   const protectedPeriods = closed || paid || history.length > 1;
   const { canCorrectOriginal, hasScheduledChange } = interestEditOptions(loan, periods, paid, today);
   const applyScheduledNow = hasScheduledChange && body.interestTiming === 'original';
-  const termsChanged = valuesChanged || applyScheduledNow;
-  const correctInterest = termsChanged && (body.interestTiming === 'original' ||
-    (body.interestTiming == null && canCorrectOriginal));
+  const target = body.periodId && periods.find(p => String(p._id) === body.periodId);
+  if (body.periodId && !target) throw new HttpError(404, 'Billing period not found on this loan');
+  if (target && !canEditPeriod(target)) throw new HttpError(409, 'Interest has been paid for this month. Refresh the loan.');
+  const correctUnpaid = !target && (body.interestTiming === 'unpaid' || (!body.interestTiming && valuesChanged));
+  const termsChanged = !target && (valuesChanged || applyScheduledNow);
+  const correctInterest = termsChanged && body.interestTiming === 'original';
 
-  if (closed && (principalChanged || borrowerChanged || termsChanged)) {
+  if (closed && (principalChanged || borrowerChanged || termsChanged || target || correctUnpaid)) {
     throw new HttpError(400, 'Only the lending date and notes can be edited on a closed loan');
   }
   if (borrowerChanged && paid) throw new HttpError(400, 'The borrower must match the recorded payments');
@@ -77,7 +83,7 @@ export function planEdit(loan, body, periods, firstPayment, today = todayIST()) 
   const outstanding = after.originalPrincipalPaise - repaid;
   const rebuild = correctInterest || (!protectedPeriods && (dateChanged || principalChanged));
   const billing = { ...loan, ...(correctInterest ? after : before), startDate: after.startDate };
-  const rows = rebuild ? [] : periods.map((p) => dateChanged ? { ...p, ...periodBounds(after.startDate, p.index) } : p);
+  let rows = rebuild ? [] : periods.map((p) => dateChanged ? { ...p, ...periodBounds(after.startDate, p.index) } : p);
   if (dateChanged && rows.at(-1)?.periodStart > today) {
     throw new HttpError(400, 'This date would remove a billed period. Choose an earlier date.');
   }
@@ -87,6 +93,20 @@ export function planEdit(loan, body, periods, firstPayment, today = todayIST()) 
       rows.push({ ...periodValues(billing, index, outstanding), interestPaidPaise: 0 });
     }
   }
+  const periodChanges = [];
+  if (correctUnpaid || target) {
+    rows = rows.map(row => {
+      if (!canEditPeriod(row) || (target && row.index !== target.index)) return row;
+      const revised = revisedPeriod(row, after);
+      const old = periods[row.index];
+      if (old && (revised !== row || (rebuild && old.interestDuePaise !== revised.interestDuePaise))) {
+        periodChanges.push({ index: row.index, periodEnd: row.periodEnd, beforePaise: old.interestDuePaise,
+          afterPaise: revised.interestDuePaise, beforeMethod: old.method, afterMethod: revised.method,
+          beforeRateBps: old.rateBps, afterRateBps: revised.rateBps });
+      }
+      return revised;
+    });
+  }
   const unpaid = rows.filter((p) => p.status !== 'paid');
   const preview = {
     reviewedOn: today.toISOString().slice(0, 10),
@@ -95,9 +115,15 @@ export function planEdit(loan, body, periods, firstPayment, today = todayIST()) 
     firstInterestAfterPaise: rows[0]?.interestDuePaise ?? null,
     unpaidInterestPaise: unpaid.reduce((sum, p) => sum + p.interestDuePaise - p.interestPaidPaise, 0),
     nextDueDate: unpaid[0]?.periodEnd ?? null,
-    interestFrom: termsChanged ? (correctInterest ? after.startDate : rows.at(-1)?.periodEnd) : null,
+    periodChanges,
+    interestFrom: termsChanged ? (correctInterest ? after.startDate : rows[periodChanges[0]?.index]?.periodStart ?? rows.at(-1)?.periodEnd) : null,
     status: closed || (outstanding === 0 && !unpaid.length) ? 'closed' : 'active',
   };
+  if ((correctUnpaid && termsChanged) || periodChanges.length) {
+    const loanTerms = target ? before : after;
+    return { before, after: loanTerms, rows, preview, rebuild, dateChanged, borrowerChanged,
+      termsChanged: true, rateHistory: historyFromBills(rows, loanTerms, history) };
+  }
   const rateHistory = history.map((entry) => ({ ...entry }));
   if (!rateHistory.length && termsChanged && !correctInterest) {
     rateHistory.push({ fixedInterestPaise: before.fixedInterestPaise, rateBps: before.monthlyRateBps,
@@ -122,7 +148,7 @@ export function planEdit(loan, body, periods, firstPayment, today = todayIST()) 
       } else rateHistory.push(entry);
     }
   }
-  return { before, after, rows, preview, rateHistory, rebuild, dateChanged, borrowerChanged, termsChanged };
+  return { before, after: target ? before : after, rows, preview, rateHistory, rebuild, dateChanged, borrowerChanged, termsChanged };
 }
 
 export async function editLoan(req, session, previewOnly = false) {
@@ -148,14 +174,17 @@ export async function editLoan(req, session, previewOnly = false) {
   }
 
   const operations = [];
+  const changed = new Set(preview.periodChanges.map(p => p.index));
   for (const row of rows) {
     const existing = periods[row.index];
     if (!existing) {
       operations.push({ insertOne: { document: row } });
-    } else if (rebuild || dateChanged) {
+    } else if (rebuild || dateChanged || changed.has(row.index)) {
       const values = rebuild ? { ...row } : { periodStart: row.periodStart, periodEnd: row.periodEnd };
+      if (changed.has(row.index)) Object.assign(values, { method: row.method, rateBps: row.rateBps,
+        interestDuePaise: row.interestDuePaise, status: row.status });
       const update = { $set: values };
-      if (rebuild && row.method === 'fixed') {
+      if ((rebuild || changed.has(row.index)) && row.method === 'fixed') {
         delete values.rateBps;
         update.$unset = { rateBps: 1 };
       }
@@ -174,10 +203,10 @@ export async function editLoan(req, session, previewOnly = false) {
   loan.markModified('notes');
   await loan.save();
   if (operations.length) await InterestPeriod.bulkWrite(operations, { session });
-  if (rebuild || dateChanged || borrowerChanged) {
+  if (rebuild || dateChanged || borrowerChanged || changed.size) {
     await refreshLoanReminders(loan, today);
   }
   await AuditLog.create({ ...owner, actor: req.user.email, action: 'edit_loan', entity: 'loan', entityId: loan._id,
-    meta: { before, after, interestFrom: preview.interestFrom } });
+    meta: { before, after, interestFrom: preview.interestFrom, periodChanges: preview.periodChanges } });
   return loan;
 }

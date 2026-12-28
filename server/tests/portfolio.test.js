@@ -278,6 +278,85 @@ test('monthly ROI labels preserve zero, whole tens and fractional percentages', 
   assert.deepEqual([0, 250, 1000, 10000].map(bpsToPct), ['0%', '2.5%', '10%', '100%']);
 });
 
+test('reconcile a saved 6% loan with two open 8% bills and keep paid months intact', () => {
+  const startDate = new Date('2026-11-23');
+  const today = new Date('2026-12-28');
+  const loan = { _id: id(), borrowerId: id(), lenderId: lender._id, startDate, status: 'active',
+    originalPrincipalPaise: 1000000, outstandingPrincipalPaise: 1000000, monthlyRateBps: 600, interestMethod: 'monthly' };
+  const bills = [0, 1].map(index => ({ ...periodValues({ ...loan, monthlyRateBps: 800 }, index, 1000000),
+    _id: id(), interestPaidPaise: 0 }));
+  const correction = { monthlyRateBps: 600, interestTiming: 'unpaid' };
+  const plan = (body, firstPayment = null) => planEdit(loan, body, bills, firstPayment, today);
+  const result = plan(correction);
+  assert.deepEqual(result.preview.periodChanges.map(p => [p.beforePaise, p.afterPaise]), [[80000,60000],[80000,60000]]);
+  assert.equal(result.preview.unpaidInterestPaise, 120000);
+  assert.deepEqual(result.rows.map(p => p.rateBps), [600,600]);
+  assert.deepEqual(result.rateHistory.map(h => h.rateBps), [600]);
+  assert.deepEqual(plan({notes: 'Updating contact'}).preview.periodChanges, []);
+  for (const paid of [20000,80000]) {
+    bills[0].interestPaidPaise = paid;
+    bills[0].status = paid === 80000 ? 'paid' : 'partial';
+    const mixed = plan(correction, { paymentDate: startDate });
+    assert.equal(mixed.rows[0], bills[0]);
+    assert.deepEqual(mixed.rows.map(p => p.interestDuePaise), [80000,60000]);
+    assert.deepEqual(mixed.rateHistory.map(h => h.rateBps), [800,600]);
+    assert.throws(() => plan({periodId: String(bills[0]._id), fixedInterestPaise: 500}), /paid/);
+  }
+  assert.throws(() => plan({periodId: String(id()), monthlyRateBps: 600}), /not found/);
+});
+
+test('a single-month correction uses its opening balance and keeps other bills and future terms', () => {
+  const startDate = new Date('2026-11-23');
+  const loan = { _id: id(), borrowerId: id(), lenderId: lender._id, startDate, status: 'active',
+    originalPrincipalPaise: 1000000, outstandingPrincipalPaise: 750000, monthlyRateBps: 800, interestMethod: 'monthly' };
+  const bills = [1000000, 750000].map((opening, index) => ({ ...periodValues(loan, index, opening), _id: id(), interestPaidPaise: 0 }));
+  const plan = body => planEdit(loan, body, bills, { paymentDate: startDate }, new Date('2026-12-28'));
+  const one = plan({periodId: String(bills[0]._id), monthlyRateBps: 600});
+  assert.equal(one.rows[0].interestDuePaise, 60000);
+  assert.equal(one.rows[1], bills[1]);
+  assert.equal(one.after.monthlyRateBps, 800);
+  assert.deepEqual(one.rateHistory.map(h => h.rateBps), [600,800]);
+  const all = plan({monthlyRateBps: 600});
+  assert.deepEqual(all.rows.map(p => p.interestDuePaise), [60000,45000]);
+  const zero = plan({periodId: String(bills[1]._id), fixedInterestPaise: 0});
+  assert.equal(zero.rows[1].status, 'paid');
+  assert.equal(zero.preview.unpaidInterestPaise, 80000);
+});
+
+test('saving unpaid-month changes writes only the eligible bill and records its old and new amounts', async (t) => {
+  const startDate = addMonths(todayIST(), -1);
+  const loan = new Loan({ borrowerId: id(), lenderId: lender._id, startDate, status: 'active',
+    originalPrincipalPaise: 1000000, outstandingPrincipalPaise: 1000000, monthlyRateBps: 600, interestMethod: 'monthly' });
+  const bills = [0, 1].map(index => ({ ...periodValues({ ...loan.toObject(), monthlyRateBps: 800 }, index, 1000000),
+    _id: id(), interestPaidPaise: index ? 0 : 10000, status: index ? 'open' : 'partial' }));
+  loan.save = () => loan.validate();
+  query(t, Loan, 'findOne', () => loan);
+  query(t, InterestPeriod, 'find', () => bills);
+  query(t, Payment, 'findOne', () => ({ paymentDate: todayIST() }));
+  query(t, Borrower, 'findOne', () => null);
+  t.mock.method(Notification, 'deleteMany', async () => {});
+  const writes = t.mock.method(InterestPeriod.collection, 'bulkWrite', async () => ({}));
+  const audit = t.mock.method(AuditLog, 'create', async () => {});
+  const req = { params: { id: loan._id }, user: { sub: String(lender._id), email: lender.email },
+    body: { monthlyRateBps: 600, interestTiming: 'unpaid', version: 0 } };
+  const preview = await editLoan(req, {}, true);
+  assert.equal(preview.unpaidInterestPaise, 130000);
+  req.body.reviewedOn = preview.reviewedOn;
+  await editLoan(req, {});
+  const ops = writes.mock.calls[0].arguments[0];
+  assert.equal(ops.length, 1);
+  assert.deepEqual(ops[0].updateOne.filter, { lenderId: lender._id, loanId: loan._id, _id: bills[1]._id });
+  const saved = ops[0].updateOne.update.$set;
+  assert.equal(saved.interestDuePaise, 60000);
+  assert.equal(saved.rateBps, 600);
+  assert.equal(saved.interestPaidPaise, undefined);
+  assert.deepEqual(audit.mock.calls[0].arguments[0].meta.periodChanges, preview.periodChanges);
+  Object.assign(bills[1], saved);
+  const repeated = await editLoan(req, {}, true);
+  assert.deepEqual(repeated.periodChanges, []);
+  assert.equal(repeated.unpaidInterestPaise, 130000);
+});
+
 test('edits preserve allocations, repayments and prior interest on a partially paid loan', () => {
   const day = (s) => new Date(s + 'T00:00:00Z');
   const today = day('2026-02-14');

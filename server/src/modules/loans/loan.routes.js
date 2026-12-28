@@ -42,10 +42,14 @@ const editBody = z.strictObject({
   monthlyRateBps: monthlyRate.optional(),
   fixedInterestPaise: fixedInterest.optional(),
   interestMethod: method.optional(),
-  interestTiming: z.enum(['original', 'next']).optional(),
+  interestTiming: z.enum(['original', 'next', 'unpaid']).optional(),
+  periodId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
   version: z.number().int().nonnegative().optional(),
   reviewedOn: z.iso.date().optional(),
-}).refine((b) => Object.keys(b).some((key) => !['version', 'interestTiming', 'reviewedOn'].includes(key)), 'Choose a field to edit');
+}).refine((b) => Object.keys(b).some((key) => !['version', 'interestTiming', 'reviewedOn'].includes(key)), 'Choose a field to edit')
+  .refine(b => !b.periodId || ((b.fixedInterestPaise != null || b.monthlyRateBps != null) &&
+    b.interestTiming == null && b.startDate == null && b.principalPaise == null && b.borrowerId == null && b.notes == null),
+  'A single-month correction accepts only interest terms');
 
 function writeResponse(work, status = 200) {
   return asyncHandler(async (req, res) => {

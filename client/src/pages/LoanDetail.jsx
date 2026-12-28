@@ -34,17 +34,18 @@ function PaymentForm({ loanId, lendingDate, onDone }) {
   );
 }
 
-function EditLoan({ data, onDone }) {
+function EditLoan({ data, edit, onDone }) {
   const { request } = usePortfolio();
   const { loan, borrower, payments } = data;
-  const canChangeBorrower = loan.status === 'active' && !payments.length;
+  const canChangeBorrower = !edit.period && loan.status === 'active' && !payments.length;
   const options = useLoad(() => canChangeBorrower ? request('/borrowers?status=active') : Promise.resolve([]));
   const borrowers = [borrower, ...(options.data || []).filter((b) => b._id !== borrower._id)];
   return (
     <>
-      <PageTitle>Edit loan · {borrower.name}</PageTitle>
+      <PageTitle>{edit.period ? 'Edit interest due ' + fmtDate(edit.period.periodEnd) : 'Edit loan'} · {borrower.name}</PageTitle>
       <ErrorMsg>{options.error}</ErrorMsg>
-      <LoanForm loan={loan} borrowers={borrowers} hasPayments={payments.length > 0} interestEdit={data.interestEdit} onCancel={onDone} onSaved={onDone} />
+      <LoanForm loan={loan} borrowers={borrowers} hasPayments={payments.length > 0} interestEdit={data.interestEdit}
+        period={edit.period} reconcile={edit.reconcile} onCancel={onDone} onSaved={onDone} />
     </>
   );
 }
@@ -58,7 +59,7 @@ export default function LoanDetail() {
   if (loading && !data) return <Loading />;
   if (error) return <ErrorMsg>{error}</ErrorMsg>;
   const { loan, borrower, periods, payments } = data;
-  if (editing) return <EditLoan data={data} onDone={() => { setEditing(false); reload(); }} />;
+  if (editing) return <EditLoan data={data} edit={editing} onDone={() => { setEditing(false); reload(); }} />;
 
   const reverse = async (p) => {
     const reason = window.prompt(`Reverse this ${p.type} payment of ${inr(p.amountPaise)}? Enter a reason:`);
@@ -71,7 +72,7 @@ export default function LoanDetail() {
     <div className="space-y-4">
       <PageTitle action={<div className="flex items-center gap-2">
         <Badge status={loan.status} />
-        <button className="btn-secondary whitespace-nowrap print:hidden" disabled={loading} onClick={() => { setActionError(''); setEditing(true); }}>Edit loan</button>
+        <button className="btn-secondary whitespace-nowrap print:hidden" disabled={loading} onClick={() => { setActionError(''); setEditing({}); }}>Edit loan</button>
       </div>}>
         <Link className="text-brand-600 hover:underline" to={path(`/borrowers/${borrower._id}`)}>{borrower.name}</Link> · loan
       </PageTitle>
@@ -91,8 +92,12 @@ export default function LoanDetail() {
       {loan.status === 'active' && <PaymentForm loanId={id} lendingDate={loan.startDate} onDone={reload} />}
 
       <div>
-        <h2 className="mb-2 font-semibold">Interest periods</h2>
-        <Table head={['Period', 'Due', 'Opening principal', 'Basis', 'Interest', 'Paid', 'Status']}>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-semibold">Interest periods</h2>
+          {data.interestEdit?.differingCount > 0 && <button className="btn-secondary print:hidden" disabled={loading}
+            onClick={() => setEditing({ reconcile: true })}>Apply {monthlyInterestLabel(loan)} to unpaid months</button>}
+        </div>
+        <Table head={['Period', 'Due', 'Opening principal', 'Basis', 'Interest', 'Paid', 'Status', 'Action']}>
           {periods.map((p) => (
             <tr key={p._id}>
               <td className="td">{fmtDate(p.periodStart)} – {fmtDate(p.periodEnd)}</td>
@@ -102,6 +107,9 @@ export default function LoanDetail() {
               <td className="td">{inr(p.interestDuePaise)}</td>
               <td className="td">{inr(p.interestPaidPaise)}</td>
               <td className="td"><Badge status={p.status} /></td>
+              <td className="td">{loan.status === 'active' && !p.interestPaidPaise &&
+                <button className="text-brand-600 hover:underline print:hidden" disabled={loading}
+                  aria-label={'Edit interest due ' + fmtDate(p.periodEnd)} onClick={() => setEditing({ period: p })}>Edit month</button>}</td>
             </tr>
           ))}
         </Table>
